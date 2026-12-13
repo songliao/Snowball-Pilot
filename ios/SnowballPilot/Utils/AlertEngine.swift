@@ -12,7 +12,7 @@ enum AlertEngine {
 
         enum Tone: String, Equatable, Codable {
             case danger
-            case warn
+            case opportunity
             case info
         }
     }
@@ -46,7 +46,6 @@ enum AlertEngine {
         let calendar = Calendar.current
         let today = AppDate.startOfToday(calendar: calendar)
         guard let inN = calendar.date(byAdding: .day, value: config.knockOutLeadDays, to: today) else { return [] }
-        let leadDays = config.knockOutLeadDays
         var result: [Item] = []
 
         for position in positions {
@@ -71,9 +70,9 @@ enum AlertEngine {
                 if koGap <= config.knockOutNearPct {
                     reasons.append(Reason(
                         label: koGap < 0
-                            ? "\(leadDays)日内敲出观察·已突破敲出线"
-                            : "\(leadDays)日内敲出观察·临近敲出线",
-                        tone: koGap < 0 ? .danger : .warn,
+                            ? "敲出观察·已突破敲出线"
+                            : "敲出观察·临近敲出线",
+                        tone: .opportunity,
                         date: AppDate.format(nextKo.date),
                         level: koPrice,
                         gap: koGap
@@ -90,8 +89,8 @@ enum AlertEngine {
                 if cpGap <= config.couponNearPct {
                     reasons.append(Reason(
                         label: cpGap < 0
-                            ? "\(leadDays)日内派息观察·已站上派息线"
-                            : "\(leadDays)日内派息观察·临近派息线",
+                            ? "派息观察·已站上派息线"
+                            : "派息观察·临近派息线",
                         tone: .info,
                         date: AppDate.format(cpNext),
                         level: cpPrice,

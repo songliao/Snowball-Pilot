@@ -17,9 +17,9 @@ struct DashboardView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statsGrid
+                    marketSection
                     todaySection
                     alertSection
-                    marketSection
                     dataDateFooter
                 }
                 .padding(.horizontal, 16)
@@ -150,7 +150,7 @@ struct DashboardView: View {
                     HStack {
                         Text(p.contractNo.isEmpty ? p.underlyingCode : p.contractNo)
                         Spacer()
-                        if Calc.stringArray(p.knockOutDates).contains(day) { Text("敲出") }
+                        if Calc.stringArray(p.knockOutDates).contains(day) { Text("敲出").foregroundStyle(.teal) }
                         if Calc.stringArray(p.couponDates).contains(day) { Text("派息") }
                     }
                 }
@@ -201,7 +201,7 @@ struct DashboardView: View {
         let alerts = services.computeAlerts()
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("合约预警")
+                Text("合约提醒")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -213,7 +213,7 @@ struct DashboardView: View {
                 }
             }
             if alerts.isEmpty {
-                Text("暂无触发预警的合约")
+                Text("暂无合约提醒")
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -226,7 +226,11 @@ struct DashboardView: View {
                         NavigationLink(value: position) {
                             VStack(alignment: .leading) {
                                 AlertCard(item: alert)
-                                Text(services.quoteLabel(alert.code)).font(.caption2).foregroundStyle(.secondary)
+                                if services.failedCodes.contains(alert.code) {
+                                    Text("行情更新失败 · 使用旧价").font(.caption2).foregroundStyle(.orange)
+                                } else if services.quoteInfo[alert.code]?.hasPrefix("缓存") == true {
+                                    Text("缓存价").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .buttonStyle(.plain)
@@ -342,13 +346,23 @@ private struct IndexQuoteRow: View {
     }
 }
 
+extension AlertEngine.Reason.Tone {
+    var color: Color {
+        switch self {
+        case .danger: .red
+        case .opportunity: .teal
+        case .info: .blue
+        }
+    }
+}
+
 private struct AlertCard: View {
     let item: AlertEngine.Item
 
     private var toneColor: Color {
         let tones = item.reasons.map(\.tone)
         if tones.contains(.danger) { return .red }
-        if tones.contains(.warn) { return .orange }
+        if tones.contains(.opportunity) { return .teal }
         return .blue
     }
 
@@ -367,11 +381,17 @@ private struct AlertCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     Image(systemName: icon(for: reason.tone))
                         .font(.caption2)
-                        .foregroundStyle(toneColor(for: reason.tone))
+                        .foregroundStyle(reason.tone.color)
                         .frame(width: 14)
-                    Text(reason.label)
-                        .font(.caption)
-                    Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(reason.label).font(.caption.weight(.medium))
+                            .foregroundStyle(reason.tone.color)
+                        if let date = reason.date {
+                            Text(date == AppDate.format(AppDate.startOfToday(calendar: .current)) ? "今天 · " + date : date)
+                                .font(.caption.monospacedDigit())
+                        }
+                    }
+                    Spacer(minLength: 4)
                     Text(reason.gap == 0 ? "恰在障碍线" : (reason.gap > 0 ? "低于 " : "高于 ") + String(format: "%.2f%%", abs(reason.gap)))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -382,18 +402,10 @@ private struct AlertCard: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(toneColor.opacity(0.08)))
     }
 
-    private func toneColor(for tone: AlertEngine.Reason.Tone) -> Color {
-        switch tone {
-        case .danger: .red
-        case .warn: .orange
-        case .info: .blue
-        }
-    }
-
     private func icon(for tone: AlertEngine.Reason.Tone) -> String {
         switch tone {
         case .danger: "exclamationmark.triangle.fill"
-        case .warn: "clock.badge.exclamationmark"
+        case .opportunity: "chart.line.uptrend.xyaxis"
         case .info: "info.circle"
         }
     }

@@ -321,34 +321,9 @@ export default function Dashboard() {
           <small>{masked && [0,1,3].includes(index) ? '••••' : sub}</small>
         </button>)}
       </div>
-      <div className="desk-head"><h3>今日关注</h3><span>{today}</span><span className="grow"/>
-        <Button type="link" onClick={()=>navigate('/events')}>事件日历 →</Button>
-      </div>
-      <div className="focus-strip">
-        {['敲出','派息'].map(kind => <button key={kind} onClick={()=>go('today='+kind)}>{kind}观察 <b>{events.filter(e=>e.kind===kind).length}</b></button>)}
-        <button onClick={()=>go('risk=敲入')}>敲入预警 <b>{alerts.filter(a=>a.reasons.some(r=>r.label.includes('敲入'))).length}</b></button>
-        <button onClick={()=>go('risk=行情异常')}>缺价或更新失败 <b>{unavailable.length}</b></button>
-        <button onClick={()=>navigate('/contract-check')}>合约检查 →</button>
-      </div>
-      <section className="risk-panel" id="risk">
-        <div className="desk-head"><h3>风险监控 · {alerts.length}</h3><span className="grow"/>
-          <Segmented value={filter} options={['当前','敲入','敲出','派息','已解除']} onChange={setFilter}/>
-          <Button type="link" onClick={()=>navigate('/settings/alerts')}>预警设置</Button>
-        </div>
-        <p className="subtle">已取得价格 {activePositions.filter(p=>latestPrices[p.underlying_code || '']).length} / {activeContracts} 笔 · 缓存或盘中价格仅供观察，登记前请核对收盘价。已解除仅统计本次查看期间。</p>
-        {!visible.length && <p className="empty-note">{!positions.length ? '暂无持仓，请新增合约或导入 CSV' : '当前筛选下没有预警记录'}</p>}
-        {visible.map(a => <button className="risk-line" key={alertKey(a)} onClick={()=>navigate('/positions/'+a.structureType+'/'+a.id,{state:{from:'/'}})}>
-          <span><b>{a.title}</b><small>{STRUCTURE_LABEL[a.structureType]} · {a.code}</small></span>
-          <span>{a.cur.toFixed(2)}<small>{filter==='已解除' ? '触发时价格' : (failed[a.code]?'更新失败 · ':'')+(quoteInfo[a.code] || '时间未知')}</small></span>
-          <span>{a.reasons.map((r,i)=><span key={i} className="risk-reason">
-            <span className={r.label.includes('敲入')?'danger':''}>{r.label}</span>
-            <span>{r.date}</span><b>{distance(a.cur,r.level,r.label.includes('敲入'))}</b>
-          </span>)}</span><span>›</span>
-        </button>)}
-      </section>
       {/* 宽基指数行情 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-        <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>市场行情</span>
+        <h3 style={{ margin: 0, fontSize: 16 }}>市场行情</h3>
         {autoRefresh && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <div
@@ -415,7 +390,7 @@ export default function Dashboard() {
           style={{ opacity: 0.5 }}
         />
       </div>
-      <Row gutter={[12, 12]}>
+      <Row gutter={[12, 12]} style={{ marginBottom: 22 }}>
         {watchCodes.length === 0 ? (
           <Col span={24}>
             <div style={{ fontSize: 12, opacity: 0.4, padding: '12px 0' }}>
@@ -471,6 +446,31 @@ export default function Dashboard() {
           })
         )}
       </Row>
+      <div className="desk-head"><h3>今日关注</h3><span>{today}</span><span className="grow"/>
+        <Button type="link" onClick={()=>navigate('/events')}>事件日历 →</Button>
+      </div>
+      <div className="focus-strip">
+        {['敲出','派息'].map(kind => <button key={kind} onClick={()=>go('today='+kind)}>{kind}观察 <b>{events.filter(e=>e.kind===kind).length}</b></button>)}
+        <button onClick={()=>go('risk=敲入')}>敲入预警 <b>{alerts.filter(a=>a.reasons.some(r=>r.label.includes('敲入'))).length}</b></button>
+        <button onClick={()=>go('risk=行情异常')}>缺价或更新失败 <b>{unavailable.length}</b></button>
+        <button onClick={()=>navigate('/contract-check')}>合约检查 →</button>
+      </div>
+      <section className="risk-panel" id="risk">
+        <div className="desk-head"><h3>合约提醒 · {alerts.length}</h3><span className="grow"/>
+          <Segmented value={filter} options={['当前','敲入','敲出','派息','已解除']} onChange={setFilter}/>
+          <Button type="link" onClick={()=>navigate('/settings/alerts')}>预警设置</Button>
+        </div>
+        <p className="subtle">已取得价格 {activePositions.filter(p=>latestPrices[p.underlying_code || '']).length} / {activeContracts} 笔 · 缓存或盘中价格仅供观察，登记前请核对收盘价。已解除仅统计本次查看期间。</p>
+        {!visible.length && <p className="empty-note">{!positions.length ? '暂无持仓，请新增合约或导入 CSV' : '当前筛选下没有预警记录'}</p>}
+        {visible.map(a => <button className="risk-line" key={alertKey(a)} onClick={()=>navigate('/positions/'+a.structureType+'/'+a.id,{state:{from:'/'}})}>
+          <span><b>{a.title}</b><small>{STRUCTURE_LABEL[a.structureType]} · {a.code}</small></span>
+          <span>{a.cur.toFixed(2)}<small>{filter==='已解除' ? '触发时价格' : failed[a.code] ? '更新失败 · 旧价' : quoteInfo[a.code]?.startsWith('缓存') ? '缓存价' : quoteInfo[a.code]?.startsWith('手动') ? '手动录入' : '参考价'}</small></span>
+          <span>{a.reasons.map((r,i)=><span key={i} className="risk-reason">
+            <span className={r.tone}>{r.label}</span>
+            <span>{r.date === today ? '今天 · ' : ''}{r.date}</span><b>{distance(a.cur,r.level,r.label.includes('敲入'))}</b>
+          </span>)}</span><span>›</span>
+        </button>)}
+      </section>
 
     </div>
   )

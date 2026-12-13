@@ -2034,11 +2034,11 @@ html, body {
 /* Portfolio workspaces */
 :root, [data-theme=light] {
   --sheet:#fff; --line:#e2e7ef; --muted:#58697e; --ink:#192c43;
-  --tint:#edf4ff; --accent:#225acb; --warning:#b32937;
+  --tint:#edf4ff; --accent:#225acb; --warning:#b32937; --opportunity:#007565;
 }
 [data-theme=dark] {
   --sheet:#181d26; --line:#303a49; --muted:#abb9cd; --ink:#edf2fa;
-  --tint:#1e3252; --accent:#91baff; --warning:#ff9d9d;
+  --tint:#1e3252; --accent:#91baff; --warning:#ff9d9d; --opportunity:#55ddc4;
 }
 .page-content { margin-inline:auto; font-variant-numeric:tabular-nums }
 .desk {color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
@@ -2067,6 +2067,8 @@ html, body {
 .risk-line,.risk-reason,.plan-line {display:grid;align-items:center;gap:10px}
 .risk-line {width:100%;grid-template-columns:1.2fr 1fr 3fr auto;padding:14px 6px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .risk-reason {grid-template-columns:1.6fr 1fr 1.2fr;padding:4px 0;font-size:13px}
+.risk-reason .opportunity {color:var(--opportunity)}
+.risk-reason .info {color:var(--accent)}
 .risk-reason b,.plan-line b {text-align:right}
 .danger {color:var(--warning);font-weight:600}
 .empty-note {padding:16px;text-align:center}

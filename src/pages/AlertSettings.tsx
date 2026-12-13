@@ -17,7 +17,7 @@ const STRUCTURE_COLOR: Record<string, { color: string; bg: string }> = {
 }
 const TONE_COLOR: Record<string, string> = {
   danger: '#f87171',
-  warn: '#f59e0b',
+  opportunity: 'var(--opportunity)',
   info: '#3b82f6'
 }
 
@@ -118,7 +118,7 @@ export default function AlertSettings() {
         }}
       >
         <span style={{ opacity: 0.7 }}>
-          以下阈值用于<strong>总览页「合约预警」</strong>区块的触发判定。调整参数后，右侧将实时预览当前会触发的预警。
+          以下阈值用于<strong>总览页「合约提醒」</strong>区块的触发判定。调整参数后，右侧将实时预览当前会触发的预警。
         </span>
         <Button className="toolbar-btn" icon={<EyeOutlined />} onClick={() => navigate('/')}>
           前往总览查看

@@ -3,7 +3,7 @@ import type { PositionData } from './calc'
 
 export interface AlertReason {
   label: string
-  tone: 'danger' | 'warn' | 'info'
+  tone: 'danger' | 'opportunity' | 'info'
   date?: string // 观察日期
   level?: number // 障碍点位
   gap?: number // 差距%：负=现价高于障碍，正=现价低于障碍
@@ -51,7 +51,6 @@ export function computeAlerts(
   if (!positions.length || !Object.keys(latestPrices).length) return []
   const today = dayjs().startOf('day')
   const inN = today.add(cfg.knockOutLeadDays, 'day')
-  const leadDays = cfg.knockOutLeadDays
   const result: AlertItem[] = []
 
   for (const p of positions) {
@@ -77,8 +76,8 @@ export function computeAlerts(
       const koGap = (koPrice / cur - 1) * 100
       if (koGap <= cfg.knockOutNearPct) {
         reasons.push({
-          label: koGap < 0 ? `${leadDays}日内敲出观察·已突破敲出线` : `${leadDays}日内敲出观察·临近敲出线`,
-          tone: koGap < 0 ? 'danger' : 'warn',
+          label: koGap < 0 ? `敲出观察·已突破敲出线` : `敲出观察·临近敲出线`,
+          tone: 'opportunity',
           date: nextKo.date.format('YYYY-MM-DD'),
           level: koPrice,
           gap: koGap
@@ -96,7 +95,7 @@ export function computeAlerts(
       const cpGap = (cpPrice / cur - 1) * 100
       if (cpGap <= cfg.couponNearPct) {
         reasons.push({
-          label: cpGap < 0 ? `${leadDays}日内派息观察·已站上派息线` : `${leadDays}日内派息观察·临近派息线`,
+          label: cpGap < 0 ? `派息观察·已站上派息线` : `派息观察·临近派息线`,
           tone: 'info',
           date: cpNext.format('YYYY-MM-DD'),
           level: cpPrice,
