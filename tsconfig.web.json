@@ -2,6 +2,7 @@
   "compilerOptions": {
     "composite": true,
     "module": "ESNext",
+    "target": "ES2022",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "allowSyntheticDefaultImports": true,
@@ -16,6 +17,6 @@
     }
   },
   // src/attic：归档代码（如免登录前的 Login 页），不参与编译
-  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "electron/preload.ts", "electron/services/market-data.ts", "electron/services/*-types.ts"],
   "exclude": ["src/attic/**"]
 }

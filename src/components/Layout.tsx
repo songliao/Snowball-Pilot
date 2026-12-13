@@ -86,6 +86,24 @@ const STRUCTURE_TYPES = [
 export default function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const [fold,setFold] = useState(window.innerWidth < 1200)
+  useEffect(()=>{
+    const resize = () => setFold(window.innerWidth < 1200)
+    const shortcut = (e:KeyboardEvent) => {
+      if (!(e.ctrlKey||e.metaKey) || document.querySelector('.ant-modal-wrap:not([style*="display: none"])')) return
+      const k=e.key.toLowerCase()
+      if(k==='k'||k==='n') {
+        e.preventDefault()
+        if (k==='k') {
+          if (location.pathname==='/positions') document.getElementById('position-search')?.focus()
+          else navigate('/positions?focus=1&status=all')
+        } else setAddOpen(true)
+      }
+    }
+    window.addEventListener('resize',resize)
+    window.addEventListener('keydown',shortcut)
+    return ()=>{window.removeEventListener('resize',resize);window.removeEventListener('keydown',shortcut)}
+  },[navigate,location.pathname])
   const mode = useThemeStore((s) => s.mode)
   const preference = useThemeStore((s) => s.preference)
   const setPreference = useThemeStore((s) => s.setPreference)
@@ -152,14 +170,14 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const isPhoenixDetail =
     /^\/positions\/.+/.test(location.pathname) && currentStructure === 'phoenix'
   const isPositionsList = location.pathname === '/positions'
-  const contentMaxWidth = isPhoenixDetail ? 1480 : isPositionsList ? 1200 : 1100
+  const contentMaxWidth = isPhoenixDetail ? 1480 : isPositionsList ? 1680 : 1400
 
   const muted = isDark ? 'rgba(244,244,245,0.5)' : 'rgba(30,30,34,0.5)'
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Sider
-        width={224}
+        width={210} collapsed={fold} collapsedWidth={76} trigger={null}
         style={{
           background: isDark ? '#09090b' : '#f5f5f4',
           borderRight: `1px solid ${isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)'}`,
@@ -177,14 +195,14 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <div style={{
             position: 'absolute',
             top: 54,
-            left: 30,
+            left: fold?26:30,
             display: 'flex',
             alignItems: 'center',
             gap: 8
           }}>
             <img src={logo} alt="logo" style={{ width: 24, height: 24, borderRadius: 4 }} />
             <span style={{
-              fontSize: 19,
+              display:fold?"none":"inline", fontSize: 19,
               fontWeight: 800,
               fontFamily: "Nunito, -apple-system, sans-serif",
               color: isDark ? 'rgba(244,244,245,0.82)' : 'rgba(30,30,34,0.78)',
@@ -237,8 +255,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
               </div>
             }
           >
-            <Button block icon={<PlusOutlined />} style={{ height: 32, fontWeight: 500 }}>
-              新增持仓
+            <Button aria-label="新增持仓" block icon={<PlusOutlined />} style={{ height: 32, fontWeight: 500 }}>
+              {!fold && "新增持仓"}
             </Button>
           </Popover>
         </div>
@@ -249,7 +267,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           selectedKeys={[selectedKey]}
           openKeys={openKeys}
           onOpenChange={(keys) => setOpenKeys(keys as string[])}
-          items={menuItems}
+          items={fold?menuItems:[
+            {type:'group',label:'工作台',children:menuItems.slice(0,2)},
+            {type:'group',label:'持仓',children:menuItems.slice(2,4)},
+            {type:'group',label:'数据管理',children:menuItems.slice(4)}
+          ]}
           onClick={({ key }) => navigate(key as string)}
           className="sidebar-menu"
           style={{
@@ -437,16 +459,17 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             </div>
           )}
         </div>
+        <Button className="nav-switch" style={{left:fold?22:154,bottom:fold?56:10}} aria-label={fold?'展开导航':'收起导航'} onClick={()=>setFold(!fold)}>{fold?'›':'‹'}</Button>
       </Sider>
 
-      <Layout style={{ marginLeft: 224 }}>
+      <Layout style={{ marginLeft: fold?76:210 }}>
         {/* 内容区顶部拖拽条（Windows 隐藏标题栏模式下用于拖动窗口） */}
         <div
           className="titlebar-drag"
           style={{
             position: 'fixed',
             top: 0,
-            left: 224,
+            left: fold?76:210,
             // 右侧让出 138px 给自绘窗口控制按钮，避免拖拽区盖住按钮导致无法点击
             right: 138,
             height: 36,
@@ -457,7 +480,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <Content
           style={{
             padding: '16px 24px',
-            paddingTop: 82,
+            paddingTop: 52,
             background: isDark ? '#09090b' : '#f5f5f4',
             overflow: 'auto',
             minHeight: '100vh'

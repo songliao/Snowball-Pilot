@@ -119,13 +119,14 @@ enum CSV {
         case "is_ki": return p.isKi ? "1" : "0"
         case "knock_in_date": return p.knockInDate
         case "termination_date": return p.terminationDate
-        case "termination_payoff": return jsNumber(p.terminationPayoff)
+        case "termination_payoff": return p.terminationPayoff.map { jsNumber($0) } ?? ""
         case "knock_out_coupons": return p.knockOutCoupons
         case "knock_out_enhance_participation": return jsNumber(p.knockOutEnhanceParticipation)
         case "maturity_coupon": return jsNumber(p.maturityCoupon)
         case "coupon_barrier": return jsNumber(p.couponBarrier)
         case "coupon_dates": return p.couponDates
         case "coupon_rate": return jsNumber(p.couponRate)
+        case "coupon_observations": return p.couponObservations ?? "[]"
         case "coupon_received": return p.couponReceived
         case "coupon_payment_dates": return p.couponPaymentDates
         default: return ""
@@ -162,16 +163,18 @@ enum CSV {
                 continue
             }
             var position = Position(structureType: structureType)
+            var invalid = false
             for column in Schema.columns(for: structureType) {
                 let raw = (record[column] ?? "").trimmingCharacters(in: .whitespaces)
                 if raw.isEmpty { continue } // 空值走模型默认值（与桌面端 colValue 兜底一致）
                 if Schema.numericCSVColumns.contains(column) {
-                    let value = Double(raw) ?? 0 // Number(非数字) → NaN → || 0
+                    guard let value = Double(raw), value.isFinite else { invalid = true; break }
                     position.setNumericColumn(column, value)
                 } else {
                     position.setTextColumn(column, raw)
                 }
             }
+            if invalid { failed += 1; continue }
             if (record["is_ki"] ?? "").trimmingCharacters(in: .whitespaces) == "1" {
                 position.isKi = true
             }
@@ -226,6 +229,7 @@ extension Position {
         case "termination_date": terminationDate = value
         case "knock_out_coupons": knockOutCoupons = value
         case "coupon_dates": couponDates = value
+        case "coupon_observations": couponObservations = value
         case "coupon_received": couponReceived = value
         case "coupon_payment_dates": couponPaymentDates = value
         default: break

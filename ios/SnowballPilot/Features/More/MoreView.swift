@@ -12,11 +12,6 @@ struct MoreView: View {
             List {
                 Section("业务工具") {
                     NavigationLink {
-                        PositionAnalysisView()
-                    } label: {
-                        Label("持仓分析", systemImage: "chart.pie.fill")
-                    }
-                    NavigationLink {
                         InstrumentManagementView()
                     } label: {
                         Label("标的管理", systemImage: "gearshape")

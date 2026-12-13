@@ -5,23 +5,21 @@ import { ArrowLeftOutlined, SaveOutlined, ReloadOutlined, NotificationOutlined, 
 import { useAlertSettingsStore, ALERT_DEFAULTS } from '../stores/alertSettingsStore'
 import { usePositionStore } from '../stores/positionStore'
 import { useMarketStore } from '../stores/marketStore'
+import { distance } from '../utils/portfolio'
 import { computeAlerts, type AlertConfig } from '../utils/alerts'
 
 const { Title } = Typography
 
 const STRUCTURE_LABEL: Record<string, string> = { snowball: '雪球', phoenix: '凤凰' }
 const STRUCTURE_COLOR: Record<string, { color: string; bg: string }> = {
-  snowball: { color: '#7c3aed', bg: 'rgba(176,124,255,0.18)' },
-  phoenix: { color: '#c2410c', bg: 'rgba(255,143,60,0.18)' }
+  snowball: { color: '#2563eb', bg: 'rgba(59,130,246,0.18)' },
+  phoenix: { color: '#7c3aed', bg: 'rgba(139,92,246,0.18)' }
 }
 const TONE_COLOR: Record<string, string> = {
   danger: '#f87171',
   warn: '#f59e0b',
   info: '#3b82f6'
 }
-
-const gapText = (g?: number) =>
-  typeof g === 'number' ? `${g >= 0 ? '低于' : '高于'} ${Math.abs(g).toFixed(2)}%` : '—'
 
 export default function AlertSettings() {
   const navigate = useNavigate()
@@ -38,7 +36,7 @@ export default function AlertSettings() {
       const codes = await window.api.prices.getCodes()
       const items = codes
         .filter((c) => typeof c.latestPrice === 'number')
-        .map((c) => ({ code: c.code, price: c.latestPrice as number }))
+        .map((c) => ({ code: c.code, date: c.date, price: c.latestPrice as number }))
       hydrateSnapshot(items)
     } catch {
       /* ignore */
@@ -163,7 +161,7 @@ export default function AlertSettings() {
               <Form.Item
                 label="敲出线临近阈值"
                 name="knockOutNearPct"
-                tooltip="现价距敲出障碍价的「跌幅」≤ N% 即预警，即 敲出障碍价 ÷ 现价 − 1 ≤ N%。现价已高于敲出线（差距为负）时立即预警。"
+                tooltip="触及敲出线所需涨幅≤ N% 即预警，即 敲出障碍价 ÷ 现价 − 1 ≤ N%。现价已高于敲出线（差距为负）时立即预警。"
                 extra="例如 5%：现价低于敲出线 5% 以内（含已突破）均会提示。"
                 rules={[{ required: true, message: '请输入阈值' }]}
               >
@@ -173,7 +171,7 @@ export default function AlertSettings() {
               <Form.Item
                 label="派息线临近阈值"
                 name="couponNearPct"
-                tooltip="现价距派息障碍价的「跌幅」≤ N% 即预警。现价已站上派息线时立即预警。"
+                tooltip="触及派息线所需涨幅≤ N% 即预警。现价已站上派息线时立即预警。"
                 extra="例如 5%：现价低于派息线 5% 以内（含已站上）均会提示。"
                 rules={[{ required: true, message: '请输入阈值' }]}
               >
@@ -183,7 +181,7 @@ export default function AlertSettings() {
               <Form.Item
                 label="敲入线临近阈值"
                 name="knockInNearPct"
-                tooltip="现价距敲入障碍价的「涨幅」≤ N% 即预警，即 敲入障碍价 ÷ 现价 − 1 ≥ −N%。现价已跌破敲入线（差距为正）时立即预警。"
+                tooltip="敲入安全垫≤ N% 即预警，即 敲入障碍价 ÷ 现价 − 1 ≥ −N%。现价已跌破敲入线（差距为正）时立即预警。"
                 extra="例如 10%：现价高于敲入线 10% 以内（含已跌破）均会提示。"
                 rules={[{ required: true, message: '请输入阈值' }]}
               >
@@ -237,7 +235,7 @@ export default function AlertSettings() {
                   const sc = STRUCTURE_COLOR[a.structureType] || STRUCTURE_COLOR.snowball
                   return (
                     <div
-                      key={a.id}
+                      key={a.structureType + a.id}
                       onClick={() => navigate(`/positions/${a.structureType || 'snowball'}/${a.id}`, { state: { from: '/settings/alerts' } })}
                       style={{
                         border: '1px solid rgba(248,113,113,0.28)',
@@ -279,7 +277,7 @@ export default function AlertSettings() {
                               <span style={{ width: 6, height: 6, borderRadius: '50%', background: tc, flexShrink: 0 }} />
                               <span style={{ color: tc, fontWeight: 600, flexShrink: 0 }}>{r.label}</span>
                               <span style={{ opacity: 0.55, marginLeft: 'auto' }}>
-                                {r.date ? `${r.date} · ` : ''}差距 {gapText(r.gap)}
+                                {r.date ? `${r.date} · ` : ''}{distance(a.cur,r.level,r.label.includes('敲入'))}
                               </span>
                             </div>
                           )

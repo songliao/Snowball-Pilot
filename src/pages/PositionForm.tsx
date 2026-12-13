@@ -37,7 +37,8 @@ function SectionHeader({ icon, children }: { icon: ReactNode; children: ReactNod
 
 const parseJsonArray = <T,>(s?: string): T[] => {
   try {
-    return s ? (JSON.parse(s) as T[]) : []
+    const data = s ? JSON.parse(s) : []
+    return Array.isArray(data) ? data : []
   } catch {
     return []
   }
@@ -80,7 +81,28 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
   const { id, type } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
+  const copyId = new URLSearchParams(location.search).get('copy')
   const [form] = Form.useForm()
+  const [original,setOriginal] = useState<Awaited<ReturnType<typeof window.api.positions.getById>>>(null)
+  const draftKey = 'contract-draft-' + (new URLSearchParams(location.search).get('type') || 'snowball')
+  const [draft,setDraft] = useState(()=>!id && !!sessionStorage.getItem(draftKey))
+  function storeDraft() {
+    if(id || readOnly) return
+    const data = form.getFieldsValue()
+    sessionStorage.setItem(draftKey,JSON.stringify({...data,trade_start_date:data.trade_start_date?.format('YYYY-MM-DD'),phoenix:isPhoenix}))
+  }
+  function restoreDraft() {
+    const data = JSON.parse(sessionStorage.getItem(draftKey)||'{}')
+    form.setFieldsValue({...data,trade_start_date:data.trade_start_date ? dayjs(data.trade_start_date):null})
+    setIsPhoenix(!!data.phoenix)
+    setDirty(true)
+    setDraft(false)
+  }
+  const [dirty,setDirty] = useState(false)
+  const notional = Form.useWatch('notional',form)
+  const initial = Form.useWatch('initial_price',form)
+  const ki = Form.useWatch('knock_in_barrier',form)
+  const marginPct = Form.useWatch('margin_ratio',form)
   const [saving, setSaving] = useState(false)
   const [isPhoenix, setIsPhoenix] = useState(false)
   const isEdit = !!id
@@ -106,8 +128,11 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
     if (parsed.trade_start_date) {
       values.trade_start_date = dayjs(parsed.trade_start_date)
     }
+    sessionStorage.setItem(draftKey,JSON.stringify({...values,trade_start_date:parsed.trade_start_date,phoenix:parsed.structureType==='phoenix'}))
     setIsPhoenix(parsed.structureType === 'phoenix')
     form.setFieldsValue(values)
+    setDirty(true)
+    setDraft(false)
     // 存在未映射字段时保持弹窗展开，让用户看到忽略了什么；全部识别成功则直接关闭
     if ((parsed.warnings?.length ?? 0) > 0) {
       setImportWarnings(parsed.warnings ?? [])
@@ -147,14 +172,26 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
   }, [location.search])
 
   useEffect(() => {
-    if (!id) return
+    if (!id && !copyId) return
+    let cancelled = false
     const load = async () => {
-      const current = await window.api.positions.getById(Number(id), type)
+      const current = await window.api.positions.getById(Number(id || copyId), type || new URLSearchParams(location.search).get('type') || undefined)
+      if(cancelled) return
       if (!current) {
         message.error('未找到该持仓')
         navigate('/positions')
         return
       }
+      if(!id) {
+        current.contract_no = ''
+        current.notes = ''
+        current.termination_date = ''
+        current.termination_payoff = null
+        current.is_ki = false
+        current.coupon_received = '[]'
+        current.coupon_payment_dates = '[]'
+        setDirty(true)
+      } else setOriginal(current)
       setIsPhoenix(current.structure_type === 'phoenix')
       const isPhx = current.structure_type === 'phoenix'
       form.setFieldsValue({
@@ -187,7 +224,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
         annual_fee_pct: (current.annual_fee_pct ?? 0) * 100,
         income_dividend_pct: (current.income_dividend_pct ?? 0) * 100,
         termination_date: current.termination_date ? dayjs(current.termination_date) : null,
-        termination_payoff: current.termination_payoff ?? 0,
+        termination_payoff: current.termination_payoff ?? undefined,
         // 凤凰簿记字段
         coupon_dates: parseJsonArray<string>(current.coupon_dates).join('\n'),
         coupon_received: parseJsonArray<string>(current.coupon_received).join('\n'),
@@ -195,10 +232,42 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
         is_ki: !!current.is_ki
       })
     }
-    load()
-  }, [id, navigate, form])
+    load().catch(()=>message.error("读取合约失败"))
+    return ()=>{cancelled=true}
+  }, [id, type, copyId, location.search, navigate, form])
+
+  useEffect(()=>{
+    if(readOnly) return
+    const shortcut = (e:KeyboardEvent) => {
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s') {
+        e.preventDefault()
+        if(!saving&&!importOpen)form.submit()
+      }
+    }
+    const leave = (e:BeforeUnloadEvent)=>{if(dirty)e.preventDefault()}
+    window.addEventListener('keydown',shortcut)
+    window.addEventListener('beforeunload',leave)
+    return ()=>{window.removeEventListener('keydown',shortcut);window.removeEventListener('beforeunload',leave)}
+  },[form,readOnly,dirty,saving,importOpen])
 
   const handleSubmit = async (values: any) => {
+    if (saving || (id && !original)) return
+    if (!(values.notional > 0 && values.initial_price > 0)) {message.error('本金和期初价格必须大于零');return}
+    const duplicate = usePositionStore.getState().positions.some(p=>p.contract_no && p.contract_no.trim().toLowerCase()===values.contract_no?.trim().toLowerCase()
+      && p.structure_type===(isPhoenix?'phoenix':'snowball') && p.id!==Number(id))
+    if(duplicate && !window.confirm('已有相同结构及编号的合约，确认继续保存？')) return
+    for (const raw of [values.knock_out_dates,...(isPhoenix?[values.coupon_dates]:[])]) {
+      const list = parseDateList(raw)
+      if(!list.length || list.length !== String(raw).trim().split(/[\s,，、]+/).length || list.some((x,i)=>i>0 && x<=list[i-1])) {
+        message.error("观察日期须有效、不重复并按时间递增")
+        return
+      }
+    }
+    if (original && isPhoenix && parseJsonArray(original.coupon_received).length &&
+        JSON.stringify(parseJsonArray(original.coupon_dates))!==JSON.stringify(parseDateList(values.coupon_dates))) {
+      message.error("已登记派息，修改观察期可能导致金额错位，请先核对历史记录")
+      return
+    }
     setSaving(true)
     try {
       if (isPhoenix) {
@@ -220,7 +289,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
           knock_in_barrier: Number(values.knock_in_barrier || 0) / 100,
           coupon_rate: Number(values.coupon_rate || 0) / 100,
           margin_ratio: margin / 100,
-          status: 'active',
+          status: id ? undefined : "active",
           notes: values.notes || '',
           structure_type: 'phoenix',
           coupon_barrier: Number(values.coupon_barrier || 0) / 100,
@@ -245,13 +314,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
           annual_fee_pct: Number(values.annual_fee_pct || 0) / 100,
           income_dividend_pct: Number(values.income_dividend_pct || 0) / 100,
           coupon_dates: JSON.stringify(dividendDates),
-          coupon_received: JSON.stringify(
-            values.coupon_received
-              ? values.coupon_received.split('\n').map((s: string) => s.trim()).filter(Boolean)
-              : []
-          ),
-          coupon_payment_dates: JSON.stringify(parseDateList(values.coupon_payment_dates)),
-          is_ki: values.is_ki ? 1 : 0,
+          is_ki: id ? undefined : false,
           termination_date: values.termination_date ? values.termination_date.format('YYYY-MM-DD') : '',
           termination_payoff: values.termination_payoff != null && values.termination_payoff !== '' ? Number(values.termination_payoff) : null
         }
@@ -275,7 +338,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
           trade_start_date: values.trade_start_date ? values.trade_start_date.format('YYYY-MM-DD') : '',
           knock_in_barrier: Number(values.knock_in_barrier || 0) / 100,
           margin_ratio: margin / 100,
-          status: 'active',
+          status: id ? undefined : "active",
           notes: values.notes || '',
           structure_type: 'snowball',
           coupon_barrier: 0,
@@ -303,13 +366,15 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
           income_dividend_pct: Number(values.income_dividend_pct || 0) / 100,
           termination_date: values.termination_date ? values.termination_date.format('YYYY-MM-DD') : '',
           termination_payoff: values.termination_payoff != null && values.termination_payoff !== '' ? Number(values.termination_payoff) : null,
-          is_ki: values.is_ki ? 1 : 0
+          is_ki: id ? undefined : false
         }
         if (id) await update(Number(id), v)
         else await create(v)
       }
       message.success(id ? '持仓已更新' : '持仓已创建')
-      navigate('/positions')
+      if(!id)sessionStorage.removeItem(draftKey)
+      setDirty(false)
+      navigate(location.state?.from || '/positions')
     } catch (e) {
       message.error('保存失败：' + (e instanceof Error ? e.message : String(e)))
     } finally {
@@ -360,10 +425,12 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
             abs_fee_pct: 0,
             annual_fee_pct: 0,
             income_dividend_pct: 0,
-            termination_payoff: 0,
+            termination_payoff: undefined,
             // 凤凰默认
             coupon_barrier: 80
           }}
+          scrollToFirstError
+          onValuesChange={()=>{setDirty(true);setDraft(false);storeDraft()}}
           onFinish={handleSubmit}
         >
           {/* 基本信息 */}
@@ -520,28 +587,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
                     <InputNumber style={{ width: '100%' }} min={0} step={0.5} addonAfter="%" />
                   </Form.Item>
                 </Col>
-                {isEdit && (
-                <Col xs={24}>
-                  <Form.Item
-                    label="派息支付日"
-                    name="coupon_payment_dates"
-                    tooltip="记录派息时自动累计的派息支付日（簿记合约时为空），也可手动补充；可一次性输入多个日期，用空格、逗号或换行分隔"
-                  >
-                    <Input.TextArea rows={2} autoSize={{ minRows: 2, maxRows: 5 }} placeholder="如：2024-03-20 2024-04-20" />
-                  </Form.Item>
-                </Col>
-                )}
-                {isEdit && (
-                <Col xs={24}>
-                  <Form.Item
-                    label="已派息金额"
-                    name="coupon_received"
-                    tooltip="已实际支付的派息金额，与「派息支付日」按行一一对应，每行一条（如 1500.00）"
-                  >
-                    <Input.TextArea rows={2} autoSize={{ minRows: 2, maxRows: 5 }} placeholder={'如：1500.00\n1500.00'} />
-                  </Form.Item>
-                </Col>
-                )}
+                {isEdit && <Col span={24}>已收派息请在合约详情中按观察期登记。</Col>}
               </Row>
             </>
           )}
@@ -576,7 +622,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
                 {isEdit && !bare && (
                 <Col xs={24} sm={12} md={8}>
                   <Form.Item name="is_ki" valuePropName="checked">
-                    <Checkbox>已敲入（KI）</Checkbox>
+                    <Checkbox disabled>已敲入（请在详情页变更）</Checkbox>
                   </Form.Item>
                 </Col>
                 )}
@@ -668,7 +714,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
                 </Col>
               </Row>
 
-              {isEdit && !bare && (
+              {isEdit && !bare && ["knocked_out","matured"].includes(original?.status || "") && (
                 <>
                   <SectionHeader icon={<CalculatorOutlined />}>终止条款</SectionHeader>
                   <Row gutter={16}>
@@ -683,7 +729,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
                         name="termination_payoff"
                         tooltip="到期或提前终止时的了结收益（绝对金额），存续中可留空"
                       >
-                        <InputNumber style={{ width: '100%' }} min={0} precision={2} step={1000} addonAfter="元" />
+                        <InputNumber style={{ width: '100%' }} precision={2} step={1000} placeholder="亏损填负数，待结算留空" addonAfter="元" />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -726,7 +772,7 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
                   导入交易
                 </Button>
               )}
-              <Button className="toolbar-btn" icon={<span className="nav-icon-circle"><RollbackOutlined /></span>} onClick={() => navigate(-1)}>取消</Button>
+              <Button className="toolbar-btn" icon={<span className="nav-icon-circle"><RollbackOutlined /></span>} onClick={() => {if(!dirty || window.confirm("放弃未保存的修改？")) {if(dirty&&!id)sessionStorage.removeItem(draftKey);navigate(-1)}}}>取消</Button>
               <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} loading={saving} onClick={() => form.submit()}>
                 保存
               </Button>
@@ -763,7 +809,24 @@ export default function PositionForm({ readOnly = false, bare = false }: { readO
           />
         )}
       </Modal>
-      {formBody}
+      {!id && draft && <Alert type="info" style={{marginBottom:12}} message="有未完成的本次会话草稿" action={<Space>
+        <Button size="small" onClick={restoreDraft}>恢复</Button>
+        <Button size="small" onClick={()=>{sessionStorage.removeItem(draftKey);setDraft(false)}}>丢弃</Button>
+      </Space>}/>}
+      <div className="review-grid">
+        {formBody}
+        <aside className="review-pane">
+          <b>录入核对 · {label}</b>
+          <span>名义本金（元）</span><strong>{Number(notional||0).toLocaleString()}</strong>
+          <span>保证金（元）</span><strong>{((notional||0)*(marginPct||0)/100).toLocaleString()}</strong>
+          <span>敲入点位</span><strong>{ki && initial ? (initial*ki/100).toFixed(2) : '—'}</strong>
+          <span>敲出观察 {koDatesCount} 期</span>
+          {isPhoenix && <span>派息观察 {couponDatesCount} 期</span>}
+          {(koDatesCount!==koBarriersCount || !isPhoenix && koCouponsCount!==koDatesCount) && <span className="danger">敲出条款期数不匹配</span>}
+          {dirty && <small>尚未保存</small>}
+          <Button type="primary" loading={saving} onClick={()=>form.submit()}>保存合约</Button>
+        </aside>
+      </div>
     </div>
   )
 }

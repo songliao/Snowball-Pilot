@@ -25,6 +25,7 @@ struct ContractCheckView: View {
         }
     }
 
+    @State private var gaps: [String] = []
     @State private var issues: [Issue] = []
     @State private var dataAsOf: String?
     @State private var running = false
@@ -53,7 +54,7 @@ struct ContractCheckView: View {
                 if let dataAsOf {
                     Label(dataAsOf == AppDate.todayUTCString()
                           ? "行情已入库至 \(dataAsOf)，含今日观察日"
-                          : "行情截止 \(dataAsOf)，今日观察日按最近交易日收盘价回退判定",
+                          : "行情截止 \(dataAsOf)，缺失日期单独列出",
                           systemImage: "calendar.badge.clock")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -61,6 +62,7 @@ struct ContractCheckView: View {
             }
 
             if hasRun {
+                if !gaps.isEmpty { Section("行情不足或派息待核") { Text(gaps.joined(separator: "、")).font(.callout) } }
                 ForEach(Issue.Kind.allCases, id: \.self) { kind in
                     issueSection(kind)
                 }
@@ -101,6 +103,7 @@ struct ContractCheckView: View {
         defer { running = false }
 
         let today = todayString()
+        var missing = Set<String>()
         var result: [Issue] = []
         var maxPriceDate = ""
 
@@ -119,7 +122,8 @@ struct ContractCheckView: View {
         func closePrice(_ code: String, _ date: String) -> Double? {
             let list = prices(code)
             if let exact = list.first(where: { $0.date == date }) { return exact.price }
-            return list.last(where: { $0.date < date })?.price
+            missing.insert(code + " " + date)
+            return nil
         }
         /// 敲入观察日序列：每日观察取起息日以来每个行情日；到期观察仅合约到期日。
         func knockInObservationDates(_ position: Position) -> [String] {
@@ -133,6 +137,9 @@ struct ContractCheckView: View {
         }
 
         for position in services.positions {
+            if prices(position.underlyingCode).isEmpty { missing.insert(position.underlyingCode); continue }
+            let validLedger = Calc.ledger(position) != nil
+            if !validLedger { missing.insert(position.contractNo + " 派息待核") }
             let isActive = position.status == .active || position.status == .knockedIn
             let initial = position.initialPrice
 
@@ -147,7 +154,7 @@ struct ContractCheckView: View {
                     let barrierPrice = initial * barrierPct / 100
                     if let close = closePrice(position.underlyingCode, dateText), close >= barrierPrice {
                         result.append(Issue(
-                            id: "\(position.id)-mko-\(index)",
+                            id: "\(position.structureType.rawValue)-\(position.id)-mko-\(index)",
                             kind: .missedKnockOut,
                             position: position,
                             observationDate: dateText,
@@ -161,14 +168,14 @@ struct ContractCheckView: View {
             }
 
             // 2) 漏记派息：凤凰、存续中，观察日 ≤ 今天且未登记派息，收盘 ≥ 派息障碍
-            if isActive, position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
+            if validLedger, isActive, position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
                 let recorded = Calc.recordedCouponDates(position)
                 let dates = Calc.stringArray(position.couponDates)
                 for (index, dateText) in dates.enumerated() where dateText <= today && !recorded.contains(dateText) {
                     let barrierPrice = initial * position.couponBarrier
                     if let close = closePrice(position.underlyingCode, dateText), close >= barrierPrice {
                         result.append(Issue(
-                            id: "\(position.id)-mcp-\(index)",
+                            id: "\(position.structureType.rawValue)-\(position.id)-mcp-\(index)",
                             kind: .missedCoupon,
                             position: position,
                             observationDate: dateText,
@@ -192,7 +199,7 @@ struct ContractCheckView: View {
                 }
                 if let hit = hits.first {
                     result.append(Issue(
-                        id: "\(position.id)-mki",
+                        id: "\(position.structureType.rawValue)-\(position.id)-mki",
                         kind: .missedKnockIn,
                         position: position,
                         observationDate: hit.date,
@@ -220,7 +227,7 @@ struct ContractCheckView: View {
                     let marked = position.knockInDate.trimmingCharacters(in: .whitespaces)
                     if marked != first.date {
                         result.append(Issue(
-                            id: "\(position.id)-kid",
+                            id: "\(position.structureType.rawValue)-\(position.id)-kid",
                             kind: .kiDateMismatch,
                             position: position,
                             observationDate: first.date,
@@ -239,7 +246,7 @@ struct ContractCheckView: View {
                     }
                     if let ref = latestRef {
                         result.append(Issue(
-                            id: "\(position.id)-fki",
+                            id: "\(position.structureType.rawValue)-\(position.id)-fki",
                             kind: .falseKnockIn,
                             position: position,
                             observationDate: ref.date,
@@ -256,19 +263,20 @@ struct ContractCheckView: View {
                 let dates = Calc.stringArray(position.knockOutDates)
                 let barriers = Calc.numberArray(position.knockOutBarriers)
                 var anyMet = false
+                var complete = true
                 var latestRef: (date: String, barrier: Double, price: Double, close: Double)?
                 for (index, dateText) in dates.enumerated() where dateText <= today {
                     let barrierPct = index < barriers.count ? barriers[index] : (barriers.last ?? 0)
                     let barrierPrice = initial * barrierPct / 100
-                    guard let close = closePrice(position.underlyingCode, dateText) else { continue }
+                    guard let close = closePrice(position.underlyingCode, dateText) else { complete = false; continue }
                     if close >= barrierPrice { anyMet = true }
                     if latestRef == nil || dateText > latestRef!.date {
                         latestRef = (dateText, barrierPct, barrierPrice, close)
                     }
                 }
-                if !anyMet, let ref = latestRef {
+                if complete, !anyMet, let ref = latestRef {
                     result.append(Issue(
-                        id: "\(position.id)-fko",
+                        id: "\(position.structureType.rawValue)-\(position.id)-fko",
                         kind: .falseKnockOut,
                         position: position,
                         observationDate: ref.date,
@@ -280,13 +288,13 @@ struct ContractCheckView: View {
             }
 
             // 6) 误记派息：凤凰（不限状态），已登记派息的观察日收盘未达标
-            if position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
+            if validLedger, position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
                 let dates = Calc.recordedCouponDates(position).sorted()
                 for (index, dateText) in dates.enumerated() where dateText <= today {
                     let barrierPrice = initial * position.couponBarrier
                     if let close = closePrice(position.underlyingCode, dateText), close < barrierPrice {
                         result.append(Issue(
-                            id: "\(position.id)-fcp-\(index)",
+                            id: "\(position.structureType.rawValue)-\(position.id)-fcp-\(index)",
                             kind: .falseCoupon,
                             position: position,
                             observationDate: dateText,
@@ -301,6 +309,7 @@ struct ContractCheckView: View {
 
         // 权威截止日 = 全表最新行情日；缺失回退本次扫描最大值
         dataAsOf = (try? services.userDatabase.prices?.latestDate()) ?? (maxPriceDate.isEmpty ? nil : maxPriceDate)
+        gaps = missing.sorted()
         issues = result
         hasRun = true
     }
@@ -427,7 +436,10 @@ struct ContractCheckView: View {
     }
 
     private func appendNotes(_ newText: String, to issue: Issue) {
-        var updated = issue.position
+        guard var updated = services.positions.first(where: { $0.unionKey == issue.position.unionKey }) else {
+            saveError = "合约不存在，请重新检查"
+            return
+        }
         updated.notes = newText
         do {
             _ = try services.savePosition(updated)

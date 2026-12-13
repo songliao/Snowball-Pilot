@@ -28,6 +28,13 @@ struct PositionAnalysisView: View {
             } else {
                 donutSection
                 scatterSection
+                Section("关联持仓") {
+                    ForEach(activePositions.filter { selectedCode == "__all__" || $0.underlyingCode == selectedCode }, id: \.unionKey) { p in
+                        NavigationLink { PositionDetailView(position: p) } label: {
+                            PositionRow(position: p, latestPrice: services.latestPrices[p.underlyingCode])
+                        }
+                    }
+                }
             }
         }
         .navigationTitle("持仓分析")
@@ -295,7 +302,7 @@ struct PositionAnalysisView: View {
 
     private var legendRows: some View {
         VStack(alignment: .leading, spacing: 6) {
-            legendItem(color: .accent, shape: "circle.fill", text: "敲出障碍（气泡 = 预期收益）")
+            legendItem(color: .accentColor, shape: "circle.fill", text: "敲出障碍（气泡 = 预期收益）")
             legendItem(color: .blue, shape: "triangle.fill", text: "派息障碍（凤凰）")
             legendItem(color: .gray, shape: "rectangle.fill", text: "敲入障碍（柱高 = 最大亏损）")
             legendItem(color: .red, shape: "line.diagonal", text: "现价参考线")

@@ -180,7 +180,7 @@ export function parseContractText(text: string): ParsedContract {
       if (mapped) {
         const parsed = mapped.handle ? mapped.handle(value) : value
         if (parsed !== undefined) {
-          ;(result as Record<string, unknown>)[mapped.field as string] = parsed
+          ;(result as unknown as Record<string, unknown>)[mapped.field as string] = parsed
         }
         currentListField = null
         continue
@@ -214,7 +214,7 @@ export function parseContractText(text: string): ParsedContract {
       .filter(Boolean)
       .map((s) => (/^-?\d+(\.\d+)?$/.test(s) ? String(Number(s)) : s))
     if (arr.length) {
-      ;(result as Record<string, unknown>)[f as string] = arr.join('\n')
+      ;(result as unknown as Record<string, unknown>)[f as string] = arr.join('\n')
     }
   }
 

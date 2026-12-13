@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Card, Select, Segmented, Button, Popover, Switch } from 'antd'
 import { ClockCircleOutlined, ReloadOutlined } from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
+import {cushionBucket} from '../utils/portfolio'
 import dayjs from 'dayjs'
 import { useThemeStore } from '../stores/themeStore'
 import { usePositionStore } from '../stores/positionStore'
@@ -45,14 +46,14 @@ const PALETTE = [
 
 // 结构类型卡片专用调色板：暖紫系，刻意区别于标的卡片的多彩蓝绿调
 const STRUCTURE_PALETTE = [
-  '#b07cff', '#ff8f3c', '#ff5d8f', '#c08457', '#a855f7',
-  '#e8732b', '#d946a6', '#8b5cf6', '#f472b6', '#7c3aed'
+  '#3b82f6', '#8b5cf6', '#ff5d8f', '#c08457', '#a855f7',
+  '#e8732b', '#d946a6', '#8b5cf6', '#f472b6', '#2563eb'
 ]
 
 // 结构散点配色：与“按结构类型名义本金”环形图（STRUCTURE_PALETTE 前两项）保持一致
 const STRUCTURE_COLOR: Record<string, string> = {
-  snowball: '#b07cff',
-  phoenix: '#ff8f3c'
+  snowball: '#3b82f6',
+  phoenix: '#8b5cf6'
 }
 
 /** 解析 JSON 数组字段（兼容字符串或已解析数组），返回数值数组 */
@@ -98,16 +99,16 @@ function knockOutProfitOf(p: PositionData): number {
     const r = computeKnockOutProfit({
       notional: p.notional,
       couponPct: koCoupons[idx] ?? 0,
-      tradeStartDate: p.trade_start_date,
+      tradeStartDate: p.trade_start_date || "",
       koObservationDate: dayjs(koDates[idx]).format('YYYY-MM-DD'),
-      accrualBasis: p.accrual_basis,
-      accrualSettleTplus: p.accrual_settle_tplus,
-      rebateAnnualPct: p.rebate_annual_pct,
-      rebateAbsFrontPct: p.rebate_absolute_front_pct,
-      rebateAbsBackPct: p.rebate_absolute_back_pct,
-      absFeePct: p.abs_fee_pct,
-      annualFeePct: p.annual_fee_pct,
-      incomeDividendPct: p.income_dividend_pct
+      accrualBasis: p.accrual_basis === "one" ? "one" : "both",
+      accrualSettleTplus: p.accrual_settle_tplus ?? 0,
+      rebateAnnualPct: p.rebate_annual_pct ?? 0,
+      rebateAbsFrontPct: p.rebate_absolute_front_pct ?? 0,
+      rebateAbsBackPct: p.rebate_absolute_back_pct ?? 0,
+      absFeePct: p.abs_fee_pct ?? 0,
+      annualFeePct: p.annual_fee_pct ?? 0,
+      incomeDividendPct: p.income_dividend_pct ?? 0
     })
     return r ? Math.max(0, r.net) : 0
   } catch {
@@ -135,7 +136,7 @@ function ScatterCard({
   positions: PositionData[]
   latestPrices: Record<string, number>
   isDark: boolean
-  navigate: (path: string) => void
+  navigate: ReturnType<typeof useNavigate>
 }) {
   const [code, setCode] = useState<string>(() => {
     try {
@@ -269,7 +270,7 @@ function ScatterCard({
   // 构建散点数据：每个存续合约一个点
   const seriesData = useMemo(() => {
     const list = positions.filter((p) => (code === '__all__' ? true : p.underlying_code === code))
-    const byStruct: Record<string, { name: string; value: [number, number, number, number] }[]> = {
+    const byStruct: Record<string, { id?: number; structure_type?:string; itemStyle: Record<string,number|string>; name: string; value: [number, number, number, number] }[]> = {
       snowball: [],
       phoenix: []
     }
@@ -284,7 +285,7 @@ function ScatterCard({
       const struct = p.structure_type === 'phoenix' ? 'phoenix' : 'snowball'
       // 雪球散点圆：敲出净收益（与详情页一致）；凤凰散点圆：派息口径
       const profit = struct === 'snowball' ? knockOutProfitOf(p) : estProfit(p)
-      const isActive = hoverId != null && String(hoverId) === String(p.id)
+      const isActive = hoverId != null && hoverId === p.structure_type + ':' + p.id
       const dim = hoverId != null && !isActive
       byStruct[struct].push({
         name: `${p.underlying_code} · ${structureLabel(p.structure_type)}`,
@@ -306,7 +307,7 @@ function ScatterCard({
     const list = positions.filter(
       (p) => (code === '__all__' ? true : p.underlying_code === code) && p.structure_type === 'phoenix'
     )
-    const arr: { name: string; value: [number, number, number, number] }[] = []
+    const arr: { id?: number; structure_type?:string; itemStyle: Record<string,number|string>; name: string; value: [number, number, number, number] }[] = []
     for (const p of list) {
       // 三角形（凤凰派息）：横轴 = 派息障碍（小数比例，如 0.75，直接乘）
       const pct = p.coupon_barrier != null ? Number(p.coupon_barrier) : null
@@ -316,7 +317,7 @@ function ScatterCard({
       const x = xMode === 'point' ? koPrice : (latest ? (koPrice / latest) * 100 : koPrice)
       const y = p.notional || 0
       const couponProfit = Math.max(0, estProfit(p)) // 派息预期收益金额
-      const isActive = hoverId != null && String(hoverId) === String(p.id)
+      const isActive = hoverId != null && hoverId === p.structure_type + ':' + p.id
       const dim = hoverId != null && !isActive
       arr.push({
         name: `${p.underlying_code} · 凤凰`,
@@ -346,7 +347,7 @@ function ScatterCard({
   // 敲入障碍价格柱状图：横轴=敲入障碍价（小数比例直接乘），柱高=名义本金×最大亏损，按结构着色
   const barData = useMemo(() => {
     const list = positions.filter((p) => (code === '__all__' ? true : p.underlying_code === code))
-    const byStruct: Record<string, { name: string; value: [number, number] }[]> = {
+    const byStruct: Record<string, { id?: number; structure_type?:string; itemStyle: Record<string,number|string>; name: string; value: [number, number] }[]> = {
       snowball: [],
       phoenix: []
     }
@@ -359,7 +360,7 @@ function ScatterCard({
       // 柱高 = 名义本金 × 最大亏损（max_loss_pct 为小数比例，如 0.25，直接乘）
       const maxLoss = (p.notional || 0) * (Number(p.max_loss_pct) || 0)
       const struct = p.structure_type === 'phoenix' ? 'phoenix' : 'snowball'
-      const isActive = hoverId != null && String(hoverId) === String(p.id)
+      const isActive = hoverId != null && hoverId === p.structure_type + ':' + p.id
       const dim = hoverId != null && !isActive
       byStruct[struct].push({
         name: `${p.underlying_code} · ${structureLabel(p.structure_type)}`,
@@ -397,7 +398,7 @@ function ScatterCard({
     const sizeOf = (val: any, params: any) => {
       const v = Math.max(0, (val && val[2]) || 0)
       const base = 8 + 34 * Math.sqrt(v / maxSize)
-      const isActive = hoverId != null && params?.data && String(hoverId) === String(params.data.id)
+      const isActive = hoverId != null && params?.data && hoverId === params.data.structure_type + ':' + params.data.id
       return isActive ? base * 1.25 : base
     }
     const makeSeries = (struct: 'snowball' | 'phoenix') => ({
@@ -580,16 +581,16 @@ function ScatterCard({
           style={{ height: 300, width: '100%' }}
           notMerge
           onEvents={{
-            mouseover: (params: { data?: { id?: number | string } }) => {
+            mouseover: (params: { data?: { id?: number | string; structure_type?: string } }) => {
               const id = params?.data?.id
               if (id == null) return
-              setHoverId(id)
+              setHoverId(params.data?.structure_type + ':' + id)
             },
             globalout: () => setHoverId(null),
             dblclick: (params: { data?: { id?: number | string; structure_type?: string } }) => {
               const id = params?.data?.id
               if (id == null) return
-              navigate(`/positions/${params.data.structure_type || 'snowball'}/${id}`, {
+              navigate(`/positions/${params.data?.structure_type || 'snowball'}/${id}`, {
                 state: { from: '/positions/analysis' }
               })
             }
@@ -624,6 +625,7 @@ function DonutCard({
   isDark: boolean
   palette?: string[]
 }) {
+  const navigate = useNavigate()
   const total = data.reduce((s, d) => s + d.value, 0)
 
   const option = useMemo(() => {
@@ -680,7 +682,7 @@ function DonutCard({
           data: data.map((d, i) => ({
             name: d.name,
             value: d.value,
-            itemStyle: { color: palette[i % palette.length] }
+            itemStyle: { color: d.name==='雪球'?STRUCTURE_COLOR.snowball:d.name==='凤凰'?STRUCTURE_COLOR.phoenix:palette[i % palette.length] }
           }))
         }
       ]
@@ -697,6 +699,7 @@ function DonutCard({
         <div className="donut-wrap">
           <ReactECharts
             option={option}
+            onEvents={{click: ({name}:{name:string})=>navigate('/positions?' + (title.includes('安全垫')?'cushion='+encodeURIComponent(name):title.includes('交易对手')?'broker='+encodeURIComponent(name):name==='雪球'?'type=snowball':name==='凤凰'?'type=phoenix':'q='+encodeURIComponent(name)))}}
             style={{ height: 260, width: '100%' }}
             notMerge
           />
@@ -727,7 +730,7 @@ function PositionAnalysis() {
         if (!mounted) return
         const items = codes
           .filter((c) => typeof c.latestPrice === 'number')
-          .map((c) => ({ code: c.code, price: c.latestPrice as number }))
+          .map((c) => ({ code: c.code, date: c.date, price: c.latestPrice as number }))
         hydrateSnapshot(items)
         const list = items.map((i) => i.code)
         await fetchBatchLatest(list)
@@ -742,6 +745,8 @@ function PositionAnalysis() {
 
   const active = useMemo(() => positions.filter(isActive), [positions])
 
+  const byBroker = aggregateBy(active,p=>p.broker||'未填写')
+  const byCushion = aggregateBy(active,p=>cushionBucket(p,latestPrices[p.underlying_code||'']))
   const byUnderlying = useMemo(
     () => aggregateBy(active, (p) => p.underlying_code || '未知标的'),
     [active]
@@ -773,6 +778,10 @@ function PositionAnalysis() {
               isDark={isDark}
               palette={STRUCTURE_PALETTE}
             />
+          </div>
+          <div className="analysis-grid">
+            <DonutCard title="按交易对手名义本金" data={byBroker} isDark={isDark}/>
+            <DonutCard title="按敲入安全垫名义本金" data={byCushion} isDark={isDark}/>
           </div>
           <div className="analysis-grid analysis-grid--full">
             <ScatterCard positions={active} latestPrices={latestPrices} isDark={isDark} navigate={navigate} />

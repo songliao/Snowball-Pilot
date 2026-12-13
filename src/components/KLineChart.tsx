@@ -91,7 +91,7 @@ export default function KLineChart({ code }: { code: string }) {
           (r) => r.open != null && r.high != null && r.low != null
         )
         if (valid.length > 0) {
-          applyDb(valid.slice(-days))
+          applyDb(valid.slice(-days).map(r => ({ ...r, open: r.open!, high: r.high!, low: r.low!, volume: r.volume ?? 0 })))
           return
         }
         return window.api.market

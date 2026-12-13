@@ -6,6 +6,7 @@ struct DashboardView: View {
 
     @AppStorage("dashboard-auto-refresh") private var autoRefresh = false
     @AppStorage("dashboard-interval") private var intervalSec = 30
+    @AppStorage("mask-summary") private var masked = false
     @State private var refreshing = false
     #if DEBUG
     @State private var navigationPushID: Position?
@@ -16,8 +17,9 @@ struct DashboardView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statsGrid
-                    marketSection
+                    todaySection
                     alertSection
+                    marketSection
                     dataDateFooter
                 }
                 .padding(.horizontal, 16)
@@ -26,6 +28,10 @@ struct DashboardView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("投资总览")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { masked.toggle() } label: { Image(systemName: masked ? "eye.slash" : "eye") }
+                        .accessibilityLabel(masked ? "显示总览金额" : "隐藏总览金额")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await refresh() }
@@ -118,7 +124,7 @@ struct DashboardView: View {
                 }
                 GridRow {
                     StatCard(
-                        title: "已了结收益", icon: "trophy.fill",
+                        title: "已实现收益（含派息）", icon: "trophy.fill",
                         main: Format.money(summary.settledGain),
                         sub: "雪球 \(Format.money(summary.snowballSettledGain)) · 凤凰派息 \(Format.money(summary.phoenixCouponGain))"
                     )
@@ -126,6 +132,33 @@ struct DashboardView: View {
                 }
             }
         }
+    }
+
+    private var todaySection: some View {
+        let day = AppDate.format(Date())
+        let active = services.positions.filter { $0.status == .active || $0.status == .knockedIn }
+        let due = active.filter { Calc.stringArray($0.knockOutDates).contains(day) || Calc.stringArray($0.couponDates).contains(day) }
+        let missing = active.filter { services.latestPrices[$0.underlyingCode] == nil || services.failedCodes.contains($0.underlyingCode) }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("今日观察 · \(due.count) 笔").font(.headline)
+                Spacer()
+                NavigationLink("合约检查") { ContractCheckView() }.font(.callout)
+            }
+            ForEach(due, id: \.unionKey) { p in
+                NavigationLink(value: p) {
+                    HStack {
+                        Text(p.contractNo.isEmpty ? p.underlyingCode : p.contractNo)
+                        Spacer()
+                        if Calc.stringArray(p.knockOutDates).contains(day) { Text("敲出") }
+                        if Calc.stringArray(p.couponDates).contains(day) { Text("派息") }
+                    }
+                }
+            }
+            if !missing.isEmpty {
+                NavigationLink("缺价或刷新失败 \(missing.count) 笔 · 管理行情") { InstrumentManagementView() }
+            }
+        }.padding(14).background(.background, in: RoundedRectangle(cornerRadius: 14))
     }
 
     // MARK: - 市场行情
@@ -191,7 +224,10 @@ struct DashboardView: View {
                         $0.id == alert.id && $0.structureType.rawValue == alert.structureType
                     }) {
                         NavigationLink(value: position) {
-                            AlertCard(item: alert)
+                            VStack(alignment: .leading) {
+                                AlertCard(item: alert)
+                                Text(services.quoteLabel(alert.code)).font(.caption2).foregroundStyle(.secondary)
+                            }
                         }
                         .buttonStyle(.plain)
                     }
@@ -229,6 +265,7 @@ struct DashboardView: View {
 private struct StatCard: View {
     let title: String
     let icon: String
+    @AppStorage("mask-summary") private var masked = false
     let main: String
     let sub: String
 
@@ -243,12 +280,12 @@ private struct StatCard: View {
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
             }
-            Text(main)
+            Text(masked ? "••••" : main)
                 .font(.title3.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
-            Text(sub)
+            Text(masked ? "••••" : sub)
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .lineLimit(2)
@@ -335,7 +372,7 @@ private struct AlertCard: View {
                     Text(reason.label)
                         .font(.caption)
                     Spacer()
-                    Text("\(String(format: "%.1f", reason.gap))%")
+                    Text(reason.gap == 0 ? "恰在障碍线" : (reason.gap > 0 ? "低于 " : "高于 ") + String(format: "%.2f%%", abs(reason.gap)))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

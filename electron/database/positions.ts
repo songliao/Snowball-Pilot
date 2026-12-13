@@ -173,6 +173,10 @@ export function registerPositionHandlers(): void {
     if (rows.length < 2) return { ok: false, error: '文件为空或缺少数据行' }
 
     const header = rows[0].map((h) => h.trim())
+    const pending: { table:string; cols:string[]; values:unknown[] }[] = []
+    const known = new Set(queryAll<{structure_type:string;contract_no:string}>(ALL_POSITIONS_SQL)
+      .map(p=>p.structure_type + ':' + (p.contract_no || '').trim().toLowerCase()))
+    let duplicates = 0
     let imported = 0
     let failed = 0
     for (let r = 1; r < rows.length; r++) {
@@ -188,19 +192,29 @@ export function registerPositionHandlers(): void {
         for (const col of cols) {
           const raw = (rec[col] ?? '').trim()
           if (raw === '') continue
+          if (NUMERIC_COLS.has(col) && !Number.isFinite(Number(raw))) throw Error('数值无效')
           data[col] = NUMERIC_COLS.has(col) ? Number(raw) : raw
         }
         data.is_ki = (rec.is_ki ?? '').trim() === '1'
-        const values = cols.map((c) => colValue(c, data))
-        execute(
-          `INSERT INTO ${tableForType(structureType)} (${cols.join(', ')}, created_at, updated_at)
-           VALUES (${cols.map(() => '?').join(', ')}, datetime('now','localtime'), datetime('now','localtime'))`,
-          values
-        )
+        const key = structureType + ':' + (rec.contract_no || '').trim().toLowerCase()
+        if (rec.contract_no?.trim() && known.has(key)) { duplicates++; continue }
+        const values = cols.map(c=>colValue(c,data))
+        known.add(key)
+        pending.push({table:tableForType(structureType),cols,values})
+      } catch { failed++ }
+    }
+    const preview = await dialog.showMessageBox({
+      type:'question', title:'核对持仓导入', message:'新增 ' + pending.length + ' 笔持仓',
+      detail:'按结构与合约编号跳过疑似重复 ' + duplicates + ' 笔，无法解析 ' + failed + ' 笔。空编号不去重。',
+      buttons:pending.length?['取消','确认导入']:['关闭'], defaultId:0, cancelId:0
+    })
+    if (preview.response !== 1) return {ok:false,canceled:true}
+    for (const {table,cols,values} of pending) {
+      try {
+        execute('INSERT INTO ' + table + ' (' + cols.join(', ') + ', created_at, updated_at) VALUES (' +
+          cols.map(()=>'?').join(', ') + ", datetime('now','localtime'), datetime('now','localtime'))", values)
         imported++
-      } catch {
-        failed++
-      }
+      } catch { failed++ }
     }
     if (imported === 0 && failed > 0) return { ok: false, error: `全部 ${failed} 行导入失败，请检查文件是否为本软件导出的持仓 CSV` }
     return { ok: true, imported, failed }
@@ -285,7 +299,7 @@ export function registerPositionHandlers(): void {
       isKi?: boolean,
       knockInDate?: string,
       terminationDate?: string,
-      payoff?: number
+      payoff?: number | null
     ) => {
       const table = tableForType(structureType)
       const fields: string[] = ['status = ?']

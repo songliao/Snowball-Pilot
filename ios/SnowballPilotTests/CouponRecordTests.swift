@@ -28,6 +28,21 @@ struct CouponRecordTests {
         }
     }
 
+    @Test("跳期、实际到账和观察日分开保存，CSV 往返保留净亏损")
+    func delayedPayment() throws {
+        var p = makePhoenix(couponDates: ["2026-01-01","2026-02-02"], received: ["","1200"], paymentDates: ["2026-02-02"])
+        #expect(Calc.ledger(p)?.first?.amount == "1200")
+        p.couponPaymentDates = JSONHelper.encode(["2026-02-06"])
+        p.couponReceived = JSONHelper.encode(["1200"])
+        #expect(Calc.ledger(p) == nil)
+        p.couponObservations = JSONHelper.encode(["2026-02-02"])
+        p.terminationPayoff = -95.5
+        let decoded = try #require(CSV.importPositions(from: CSV.exportText(positions: [p])).positions.first)
+        #expect(decoded.terminationPayoff == -95.5)
+        #expect(Calc.recordedCouponDates(decoded) == ["2026-02-02"])
+        #expect(Calc.ledger(decoded)?.first?.payment == "2026-02-06")
+    }
+
     @Test("桌面端/新版形态：couponPaymentDates 直接生效")
     func paymentDatesForm() {
         let position = makePhoenix(

@@ -1,21 +1,16 @@
-import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import {alertKey,positionKey,schedule,distance} from '../utils/portfolio'
 import dayjs from 'dayjs'
-import { Card, Row, Col, Button, Popover, Switch, Segmented, Tag } from 'antd'
+import { Card, Row, Col, Button, Popover, Switch, Segmented } from 'antd'
 import {
-  DollarOutlined,
-  SafetyCertificateOutlined,
-  SnippetsOutlined,
-  ReloadOutlined,
-  TrophyOutlined,
-  ClockCircleOutlined,
-  WarningOutlined
+  ClockCircleOutlined, ReloadOutlined
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { usePositionStore } from '../stores/positionStore'
 import { useAlertSettingsStore } from '../stores/alertSettingsStore'
 import { useMarketStore } from '../stores/marketStore'
 import { formatMoney } from '../utils/format'
-import { computeAlerts, type AlertItem, type AlertReason } from '../utils/alerts'
+import { computeAlerts, type AlertItem } from '../utils/alerts'
 import type { PositionData } from '../utils/calc'
 
 interface IndexQuoteData {
@@ -34,12 +29,6 @@ interface IndexQuoteData {
 }
 
 const STRUCTURE_LABEL: Record<string, string> = { snowball: '雪球', phoenix: '凤凰' }
-const ALERT_TONE: Record<string, CSSProperties> = {
-  danger: { color: 'var(--mc-danger, #f87171)', background: 'rgba(248,113,113,0.14)' },
-  warn: { color: '#f59e0b', background: 'rgba(245,158,11,0.14)' },
-  info: { color: '#3b82f6', background: 'rgba(59,130,246,0.14)' }
-}
-
 export default function Dashboard() {
   const { positions, fetchAll } = usePositionStore()
   const { latestPrices, fetchBatchLatest, hydrateSnapshot } = useMarketStore()
@@ -62,7 +51,7 @@ export default function Dashboard() {
       const codes = await window.api.prices.getCodes()
       const items = codes
         .filter((c) => typeof c.latestPrice === 'number')
-        .map((c) => ({ code: c.code, price: c.latestPrice as number }))
+        .map((c) => ({ code: c.code, date: c.date, price: c.latestPrice as number }))
       hydrateSnapshot(items)
     } catch {
       // 无存储数据时保持为空
@@ -86,10 +75,10 @@ export default function Dashboard() {
 
   // 已敲入仍是存续合约：保证金/名义本金/个数不受敲入状态影响（敲出/到期才算了结）
   const activePositions = positions.filter((p) => p.status === 'active' || p.status === 'knocked_in')
-  const activeNotional = activePositions.reduce((sum, p) => sum + p.notional, 0)
-  const totalNotional = positions.reduce((sum, p) => sum + p.notional, 0)
-  const activeMargin = activePositions.reduce((sum, p) => sum + p.notional * ((p.margin_ratio ?? p.margin_rate) || 0), 0)
-  const totalMargin = positions.reduce((sum, p) => sum + p.notional * ((p.margin_ratio ?? p.margin_rate) || 0), 0)
+  const activeNotional = activePositions.reduce((sum, p) => sum + (p.notional || 0), 0)
+  const totalNotional = positions.reduce((sum, p) => sum + (p.notional || 0), 0)
+  const activeMargin = activePositions.reduce((sum, p) => sum + (p.notional || 0) * ((p.margin_ratio ?? p.margin_rate) || 0), 0)
+  const totalMargin = positions.reduce((sum, p) => sum + (p.notional || 0) * ((p.margin_ratio ?? p.margin_rate) || 0), 0)
   const activeContracts = activePositions.length
   const totalContracts = positions.length
 
@@ -130,7 +119,7 @@ export default function Dashboard() {
       const results: Record<string, IndexQuoteData> = {}
       const today = new Date().toISOString().split('T')[0]
       for (const code of watchCodes) {
-        const data = await window.api.market.fetchIndexQuote(code)
+        const data = await window.api.market.fetchIndexQuote(code).catch(()=>null)
         if (!data) continue
         results[code] = data
         // 自动保存到本地，使实时行情在页面重开后仍保留（与 fetchRemotePrice 同源逻辑）
@@ -290,136 +279,73 @@ export default function Dashboard() {
     [positions, latestPrices, alertCfg]
   )
 
-  // 当日已显示过的预警卡片：当天一旦触发就保留，刷新导致条件不再满足也不移除；次日自动清空
-  const alertDayKey = dayjs().format('YYYY-MM-DD')
-  const alertShownCache = useRef<{ date: string; items: Record<number, AlertItem> }>({
-    date: alertDayKey,
-    items: {}
-  })
+  const [filter, setFilter] = useState('当前')
+  const [masked, setMasked] = useState(false)
+  const today = dayjs().format('YYYY-MM-DD')
+  const [history, setHistory] = useState<{day: string; items: Record<string,AlertItem>}>({ day:today,items:{} })
   useEffect(() => {
-    if (alertShownCache.current.date !== alertDayKey) {
-      alertShownCache.current = { date: alertDayKey, items: {} }
-    }
-    const items = { ...alertShownCache.current.items }
-    for (const a of alerts) items[a.id] = a
-    alertShownCache.current = { date: alertDayKey, items }
-  }, [alerts, alertDayKey])
-
-  // 用最新的实时价刷新缓存卡片的现价与差距，避免「当日保留」的卡片显示陈旧价格
-  const refreshCachedCur = (a: AlertItem, freshCur: number): AlertItem => ({
-    ...a,
-    cur: freshCur,
-    reasons: a.reasons.map((r) => ({
-      ...r,
-      gap: typeof r.level === 'number' ? (r.level / freshCur - 1) * 100 : r.gap
-    }))
-  })
-
-  const displayedAlerts = useMemo<AlertItem[]>(() => {
-    const map = new Map<number, AlertItem>()
-    if (alertShownCache.current.date === alertDayKey) {
-      for (const a of Object.values(alertShownCache.current.items)) {
-        const freshCur = latestPrices[a.code]
-        map.set(a.id, typeof freshCur === 'number' ? refreshCachedCur(a, freshCur) : a)
-      }
-    }
-    for (const a of alerts) map.set(a.id, a)
-    return Array.from(map.values())
-  }, [alerts, alertDayKey, latestPrices])
-
+    setHistory(old => {
+      const items = old.day === today ? {...old.items} : {}
+      for (const a of alerts) items[alertKey(a)] = a
+      return {day:today,items}
+    })
+  }, [alerts,today])
+  const { quoteInfo, failed } = useMarketStore()
+  const unavailable = activePositions.filter(p => !latestPrices[p.underlying_code || ''] || failed[p.underlying_code || ''])
+  const released = history.day !== today ? [] : Object.values(history.items).filter(a =>
+    !alerts.some(x => alertKey(x) === alertKey(a)) && !failed[a.code] && latestPrices[a.code] &&
+    activePositions.some(p => positionKey(p) === alertKey(a)))
+  const urgency = (a:AlertItem) => Math.min(...a.reasons.map(r => r.label.includes('敲入') ? 0 : r.date === today ? 1 : 2))
+  const visible = (filter === '已解除' ? released : alerts).filter(a =>
+    ['当前','已解除'].includes(filter) || a.reasons.some(r => r.label.includes(filter)))
+    .sort((a,b) => urgency(a)-urgency(b) || (a.reasons[0].date || '').localeCompare(b.reasons[0].date || ''))
+  const events = activePositions.flatMap(p => schedule(p)).filter(e => e.date === today)
+  const go = (search: string) => navigate('/positions?' + search)
   return (
-    <div>
-      {/* 页面标题（保持卡片原位，仅升级为页面标题，不改变卡片位置） */}
-      <div className="page-header" style={{ marginBottom: 8 }}>
-        <h2 style={{ margin: 0 }}>投资总览</h2>
+    <div className="desk">
+      <div className="desk-head">
+        <h2>投资总览</h2>
+        <Button type="text" onClick={() => setMasked(!masked)}>{masked ? '显示金额' : '隐藏金额'}</Button>
+        <span className="grow"/>
+        <Button icon={<ReloadOutlined/>} loading={quoteLoading} onClick={doRefresh}>刷新行情</Button>
       </div>
-      <Row gutter={[12, 12]} style={{ marginBottom: 20 }} align="stretch">
-        <Col span={6}>
-          <Card className="stat-card glass-card" variant="borderless" style={{ height: '100%' }}>
-            <div className="stat-card-inner">
-              <div>
-                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 4 }}>名义本金</div>
-                <div style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.15, whiteSpace: 'nowrap' }}>
-                  {formatMoney(activeNotional)}
-                </div>
-                <div style={{ fontSize: 12, opacity: 0.45, fontWeight: 400, marginTop: 2, whiteSpace: 'nowrap' }}>
-                  {formatMoney(totalNotional)}
-                </div>
-              </div>
-              <div className="stat-icon"><DollarOutlined /></div>
-            </div>
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card className="stat-card glass-card" variant="borderless" style={{ height: '100%' }}>
-            <div className="stat-card-inner">
-              <div>
-                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 4 }}>保证金</div>
-                <div style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.15, whiteSpace: 'nowrap' }}>
-                  {formatMoney(activeMargin)}
-                </div>
-                <div style={{ fontSize: 12, opacity: 0.45, fontWeight: 400, marginTop: 2, whiteSpace: 'nowrap' }}>
-                  {formatMoney(totalMargin)}
-                </div>
-              </div>
-              <div className="stat-icon"><SafetyCertificateOutlined /></div>
-            </div>
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card className="stat-card glass-card" variant="borderless" style={{ height: '100%' }}>
-            <div className="stat-card-inner">
-              <div>
-                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 4 }}>合约数</div>
-                <div style={{ fontSize: 20, fontWeight: 600 }}>
-                  {activeContracts}
-                  <span style={{ fontSize: 13, opacity: 0.45, fontWeight: 400 }}> / {totalContracts}</span>
-                </div>
-              </div>
-              <div className="stat-icon"><SnippetsOutlined /></div>
-            </div>
-          </Card>
-        </Col>
-        <Col span={6}>
-          <Card className="stat-card glass-card" variant="borderless" style={{ height: '100%' }}>
-            <div className="stat-card-inner">
-              <div>
-                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 4 }}>已了结收益</div>
-                <div style={{ fontSize: 20, fontWeight: 600 }}>
-                  {formatMoney(totalSettledGain)}
-                </div>
-                <div style={{ fontSize: 11, opacity: 0.45, fontWeight: 400, marginTop: 4, lineHeight: 1.5 }}>
-                  雪球了结 {formatMoney(snowballSettledGain)}<br />
-                  凤凰派息 {formatMoney(phoenixCouponGain)} · 凤凰了结 {formatMoney(phoenixSettledGain)}
-                </div>
-              </div>
-              <div className="stat-icon"><TrophyOutlined /></div>
-            </div>
-          </Card>
-        </Col>
-      </Row>
-
-      {/* 已敲入合约：单独呈现名义本金与保证金合计（敲入不影响上方存续口径） */}
-      <Row gutter={[12, 12]} style={{ marginBottom: 20 }} align="stretch">
-        <Col span={24}>
-          <Card className="stat-card glass-card" variant="borderless" style={{ height: '100%' }}>
-            <div className="stat-card-inner">
-              <div>
-                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 4 }}>已敲入合约</div>
-                <div style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.15, whiteSpace: 'nowrap' }}>
-                  名义本金 {formatMoney(knockedInNotional)}
-                  <span style={{ fontSize: 13, opacity: 0.6, fontWeight: 400 }}>（{knockedInPositions.length} 只）</span>
-                </div>
-                <div style={{ fontSize: 12, opacity: 0.45, fontWeight: 400, marginTop: 2, whiteSpace: 'nowrap' }}>
-                  保证金 {formatMoney(knockedInMargin)}
-                </div>
-              </div>
-              <div className="stat-icon"><WarningOutlined /></div>
-            </div>
-          </Card>
-        </Col>
-      </Row>
-
+      <div className="metrics">
+        {[
+          ['存续名义本金',formatMoney(activeNotional),'累计 '+formatMoney(totalNotional),'status=active'],
+          ['占用保证金',formatMoney(activeMargin),'累计 '+formatMoney(totalMargin),'view=资金'],
+          ['存续合约',activeContracts+' 笔','累计 '+totalContracts+' 笔','status=active'],
+          ['其中已敲入',knockedInPositions.length+' 笔','本金 '+formatMoney(knockedInNotional),'status=ki'],
+          ['已实现收益',formatMoney(totalSettledGain),'含已收派息 · 待结算 '+positions.filter(p=>isSettled(p)&&p.termination_payoff==null).length+' 笔','status=all&view=资金']
+        ].map(([label,number,sub,path],index) => <button key={label} onClick={() => go(path)}>
+          <span>{label}</span><strong>{masked && ![2,3].includes(index) ? '••••' : number}</strong>
+          <small>{masked && [0,1,3].includes(index) ? '••••' : sub}</small>
+        </button>)}
+      </div>
+      <div className="desk-head"><h3>今日关注</h3><span>{today}</span><span className="grow"/>
+        <Button type="link" onClick={()=>navigate('/events')}>事件日历 →</Button>
+      </div>
+      <div className="focus-strip">
+        {['敲出','派息'].map(kind => <button key={kind} onClick={()=>go('today='+kind)}>{kind}观察 <b>{events.filter(e=>e.kind===kind).length}</b></button>)}
+        <button onClick={()=>go('risk=敲入')}>敲入预警 <b>{alerts.filter(a=>a.reasons.some(r=>r.label.includes('敲入'))).length}</b></button>
+        <button onClick={()=>go('risk=行情异常')}>缺价或更新失败 <b>{unavailable.length}</b></button>
+        <button onClick={()=>navigate('/contract-check')}>合约检查 →</button>
+      </div>
+      <section className="risk-panel" id="risk">
+        <div className="desk-head"><h3>风险监控 · {alerts.length}</h3><span className="grow"/>
+          <Segmented value={filter} options={['当前','敲入','敲出','派息','已解除']} onChange={setFilter}/>
+          <Button type="link" onClick={()=>navigate('/settings/alerts')}>预警设置</Button>
+        </div>
+        <p className="subtle">已取得价格 {activePositions.filter(p=>latestPrices[p.underlying_code || '']).length} / {activeContracts} 笔 · 缓存或盘中价格仅供观察，登记前请核对收盘价。已解除仅统计本次查看期间。</p>
+        {!visible.length && <p className="empty-note">{!positions.length ? '暂无持仓，请新增合约或导入 CSV' : '当前筛选下没有预警记录'}</p>}
+        {visible.map(a => <button className="risk-line" key={alertKey(a)} onClick={()=>navigate('/positions/'+a.structureType+'/'+a.id,{state:{from:'/'}})}>
+          <span><b>{a.title}</b><small>{STRUCTURE_LABEL[a.structureType]} · {a.code}</small></span>
+          <span>{a.cur.toFixed(2)}<small>{filter==='已解除' ? '触发时价格' : (failed[a.code]?'更新失败 · ':'')+(quoteInfo[a.code] || '时间未知')}</small></span>
+          <span>{a.reasons.map((r,i)=><span key={i} className="risk-reason">
+            <span className={r.label.includes('敲入')?'danger':''}>{r.label}</span>
+            <span>{r.date}</span><b>{distance(a.cur,r.level,r.label.includes('敲入'))}</b>
+          </span>)}</span><span>›</span>
+        </button>)}
+      </section>
       {/* 宽基指数行情 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>市场行情</span>
@@ -506,7 +432,8 @@ export default function Dashboard() {
               <Col span={6} key={code}>
                 <Card className="glass-card index-card" variant="borderless">
                   <div style={{ marginBottom: 8 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600 }}>{q?.name || code}</span>
+                    <button className="quote-link" onClick={()=>go('q='+encodeURIComponent(code))}>{q?.name || code} · {activePositions.filter(p=>p.underlying_code===code).length} 笔</button>
+                    <small>{q?.updateTime || '暂无行情'}</small>
                   </div>
                 {q ? (
                   <>
@@ -545,134 +472,6 @@ export default function Dashboard() {
         )}
       </Row>
 
-      {/* 合约预警 */}
-      <div style={{ marginTop: 28 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>合约预警</span>
-        </div>
-        {displayedAlerts.length === 0 ? (
-          <div style={{ fontSize: 12, opacity: 0.4, padding: '12px 0' }}>
-            当前无触发预警的合约（仅统计已存储行情快照的存续 / 已敲入合约）。
-          </div>
-        ) : (
-          <div>
-            {/* 按卡片高度（预警事件数）从低到高排序，每满 3 张另起一行；
-                同一行内卡片等高对齐，行与行之间由矮到高递增 */}
-            {[...displayedAlerts]
-            .sort((x, y) => x.reasons.length - y.reasons.length)
-            .reduce<AlertItem[][]>((rows, a) => {
-              // 遇到比当前行首张卡片更高的卡片就另起一行：
-              // 矮卡片聚成一排，高卡片独占新行
-              const cur = rows[rows.length - 1]
-              if (!cur || cur.length > 0 && a.reasons.length > cur[0].reasons.length) {
-                rows.push([a])
-              } else {
-                cur.push(a)
-              }
-              return rows
-            }, [])
-            .map((row, ri) => (
-              <div
-                key={ri}
-                style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: ri === 0 ? 0 : 12, alignItems: 'flex-start' }}
-              >
-                {row.map((a) => {
-                  return (
-                    <div key={a.id} style={{ flex: '0 0 calc((100% - 24px) / 3)', minWidth: 0, display: 'flex' }}>
-                  <Card
-                    className="glass-card"
-                    variant="borderless"
-                    hoverable
-                    onClick={() => navigate(`/positions/${a.structureType || 'snowball'}/${a.id}`, { state: { from: '/' } })}
-                    style={{ border: '1px solid rgba(248,113,113,0.28)', cursor: 'pointer', width: '100%' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <span
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 600,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {a.title}
-                      </span>
-                      <Tag className={`structure-tag structure-tag--${a.structureType || 'snowball'}`} style={{ flexShrink: 0 }}>
-                        {STRUCTURE_LABEL[a.structureType] || a.structureType}
-                      </Tag>
-                    </div>
-                    <div style={{ fontSize: 12, opacity: 0.55, marginTop: 4 }}>
-                      {a.code} · 现价 {a.cur.toFixed(2)}
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
-                      {a.reasons.map((r, i) => {
-                        const gapVal = typeof r.gap === 'number' ? r.gap : null
-                        const gapTxt =
-                          gapVal != null
-                            ? `${gapVal >= 0 ? '低于' : '高于'} ${Math.abs(gapVal).toFixed(2)}%`
-                            : '—'
-                        const toneColor = (ALERT_TONE[r.tone] as CSSProperties).color
-                        return (
-                          <div
-                            key={i}
-                            style={{
-                              borderLeft: `3px solid ${toneColor}`,
-                              paddingLeft: 10
-                            }}
-                          >
-                            <div style={{ fontSize: 12, fontWeight: 600, color: toneColor, marginBottom: 6 }}>
-                              {r.label}
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ fontSize: 10, opacity: 0.5, marginBottom: 2 }}>
-                                  {r.date && r.date !== '每日观察' ? '日期' : ' '}
-                                </div>
-                                <div
-                                  style={{
-                                    fontSize: 12,
-                                    fontWeight: 500,
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap'
-                                  }}
-                                >
-                                  {r.date || '—'}
-                                </div>
-                              </div>
-                              <div>
-                                <div style={{ fontSize: 10, opacity: 0.5, marginBottom: 2 }}>点位</div>
-                                <div style={{ fontSize: 12, fontWeight: 500 }}>
-                                  {typeof r.level === 'number' ? r.level.toFixed(2) : '—'}
-                                </div>
-                              </div>
-                              <div>
-                                <div style={{ fontSize: 10, opacity: 0.5, marginBottom: 2 }}>差距</div>
-                                <div
-                                  style={{
-                                    fontSize: 12,
-                                    fontWeight: 500,
-                                    color: gapVal != null ? (gapVal >= 0 ? '#ef4444' : '#22c55e') : undefined
-                                  }}
-                                >
-                                  {gapTxt}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </Card>
-                </div>
-              )
-            })}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   )
 }

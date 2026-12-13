@@ -1,3 +1,4 @@
+import { ledger } from '../utils/portfolio'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Card, Button, Table, Tag, message, Empty, Spin, Modal, Input } from 'antd'
 import { SearchOutlined, EyeOutlined, ExclamationCircleOutlined, EditOutlined } from '@ant-design/icons'
@@ -168,6 +169,7 @@ function buildCheckSummary(item: MissedItem): string {
 
 // 模块级持久状态
 let savedResults: MissedItem[] = []
+let savedCoverage: string[] = []
 let savedChecked = false
 let savedDataAsOf: string | null = null
 
@@ -187,17 +189,20 @@ export default function ContractCheck() {
   const setCheckedAndSave = (v: boolean) => { savedChecked = v; setChecked(v) }
   const setDataAsOfAndSave = (v: string | null) => { savedDataAsOf = v; setDataAsOf(v) }
 
+  const [coverage, setCoverage] = useState<string[]>(savedCoverage)
+  const gaps = new Set<string>()
   function findClosePrice(sortedPrices: PriceData[], target: dayjs.Dayjs): number | null {
     for (const sp of sortedPrices) {
       if (dayjs(sp.date).startOf('day').isSame(target)) return sp.price
     }
-    for (let j = sortedPrices.length - 1; j >= 0; j--) {
-      if (dayjs(sortedPrices[j].date).startOf('day').isBefore(target)) return sortedPrices[j].price
-    }
+    gaps.add((sortedPrices[0]?.underlying_code || "") + " " + target.format("YYYY-MM-DD"))
     return null
   }
 
   const runCheck = useCallback(async () => {
+    gaps.clear()
+    savedCoverage = []
+    setCoverage([])
     setChecking(true)
     setCheckedAndSave(false)
     setResultsAndSave([])
@@ -208,8 +213,8 @@ export default function ContractCheck() {
       const today = dayjs().startOf('day')
       const active = all.filter((p) => p.status === 'active' || p.status === 'knocked_in')
 
-      if (!active.length) {
-        message.info('没有存续中的合约')
+      if (!all.length) {
+        message.info('没有合约')
         setCheckedAndSave(true)
         setChecking(false)
         return
@@ -307,10 +312,9 @@ export default function ContractCheck() {
           if (couponBarrier == null) continue
           let couponDates: string[] = []
           try { couponDates = pos.coupon_dates ? JSON.parse(pos.coupon_dates) : [] } catch { continue }
-          const paidDates = new Set<string>()
-          try {
-            (pos.coupon_payment_dates ? JSON.parse(pos.coupon_payment_dates) : []).forEach((d: string) => paidDates.add(d))
-          } catch { /* 无记录 */ }
+          const rows = ledger(pos)
+          if (!rows) { gaps.add((pos.contract_no || pos.id) + " 派息待核"); continue }
+          const paidDates = new Set(rows.map(r => r.observation))
 
           for (const dateStr of couponDates) {
             const cd = dayjs(dateStr).startOf('day')
@@ -342,6 +346,7 @@ export default function ContractCheck() {
 
           if (koDates.length > 0) {
             let anyMet = false
+            let complete = true
             let latestRef: { date: string; barrier: number; barrierPrice: number; closePrice: number } | null = null
 
             for (let i = 0; i < koDates.length; i++) {
@@ -352,7 +357,7 @@ export default function ContractCheck() {
               if (barrierPct == null) continue
               const barrierPrice = initialPrice * (barrierPct / 100)
               const closePrice = findClosePrice(sortedPrices, koDate)
-              if (closePrice == null) continue
+              if (closePrice == null) { complete=false; continue }
 
               if (!latestRef || dayjs(koDates[i]).isAfter(dayjs(latestRef.date))) {
                 latestRef = { date: koDates[i], barrier: barrierPct, barrierPrice, closePrice }
@@ -364,7 +369,7 @@ export default function ContractCheck() {
               }
             }
 
-            if (!anyMet && latestRef) {
+            if (complete && !anyMet && latestRef) {
               missed.push({ type: 'false_ko', position: pos, ...latestRef })
             }
           }
@@ -397,11 +402,9 @@ export default function ContractCheck() {
         if (pos.structure_type === 'phoenix') {
           const couponBarrier = pos.coupon_barrier
           if (couponBarrier == null) continue
-          let paymentDates: string[] = []
-          try {
-            paymentDates = pos.coupon_payment_dates ? JSON.parse(pos.coupon_payment_dates) : []
-          } catch { continue }
-
+          const rows = ledger(pos)
+          if (!rows) { gaps.add((pos.contract_no || pos.id) + " 派息待核"); continue }
+          const paymentDates = rows.map(r => r.observation)
           for (const dateStr of paymentDates) {
             const pd = dayjs(dateStr).startOf('day')
             // 含今天：收盘后今日派息日即可参与误记核验
@@ -423,14 +426,17 @@ export default function ContractCheck() {
         }
       }
 
+      for (const p of all) if (!priceCache.get(p.underlying_code || '')?.length) gaps.add(p.underlying_code || '缺少标的')
+      savedCoverage = [...gaps]
+      setCoverage(savedCoverage)
       setResultsAndSave(missed)
       setCheckedAndSave(true)
       // 以全表最新行情日期为权威截止日期（优先），缺失时回退到本次检查覆盖到的价格日期
       const globalLatest = await window.api.prices.getLatestDate()
-      setDataAsOfAndSave(globalLatest || (dataAsOfDay ? dataAsOfDay.format('YYYY-MM-DD') : null))
+      setDataAsOfAndSave(globalLatest || (dataAsOfDay ? dayjs(dataAsOfDay).format('YYYY-MM-DD') : null))
 
       if (missed.length === 0) {
-        message.success('检查完成：所有合约状态正常')
+        message.info(gaps.size ? '部分记录待核对' : '已检查数据未发现异常')
       } else {
         const koCount = missed.filter((m) => m.type === 'ko').length
         const cpCount = missed.filter((m) => m.type === 'coupon').length
@@ -484,7 +490,7 @@ export default function ContractCheck() {
   }
 
   const saveRemark = async () => {
-    if (!remarkTarget) return
+    if (!remarkTarget?.id) return
     setRemarkSaving(true)
     try {
       // 必须带上 structure_type，否则主进程默认落到 snowball 表，凤凰合约会写空（0 行受影响）
@@ -496,7 +502,7 @@ export default function ContractCheck() {
         // 同步本地 results 中该项的 notes，避免同会话再次点击重复追加
         setResultsAndSave(
           results.map((m) =>
-            m.position.id === remarkTarget.id
+            m.position.id === remarkTarget.id && m.position.structure_type === remarkTarget.structure_type
               ? { ...m, position: { ...m.position, notes: remarkValue } }
               : m
           )
@@ -651,11 +657,12 @@ export default function ContractCheck() {
             价格数据截至 <b style={{ color: isDark ? 'rgba(244,244,245,0.85)' : 'rgba(30,30,34,0.85)' }}>{dataAsOf}</b>
             {dayjs(dataAsOf).isSame(dayjs(), 'day')
               ? '（今日已入库，含今日观察日）'
-              : '（今日数据未入库，今日观察日按最近交易日收盘价回退判定）'}
+              : '（今日数据未入库，缺失观察日单独列出）'}
           </span>
         )}
       </div>
 
+      {!!coverage.length && <p role="status">行情不足或记录待核 · {coverage.join('、')}　<Button onClick={() => navigate('/instruments')}>补充行情</Button></p>}
       {!checked && !checking ? (
         <Card className="glass-card" variant="borderless">
           <Empty
@@ -676,7 +683,7 @@ export default function ContractCheck() {
         <Card className="glass-card" variant="borderless">
           <Empty
             image={<ExclamationCircleOutlined style={{ fontSize: 48, color: '#22c55e' }} />}
-            description="所有合约状态正常，无遗漏或误记的敲出/敲入/派息信号"
+            description="可核对的数据中未发现异常"
           />
         </Card>
       ) : (
@@ -691,7 +698,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={koResults}
                 columns={columns}
-                rowKey={(r) => `ko-${r.position.id}-${r.date}`}
+                rowKey={(r) => `ko-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -708,7 +715,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={kiResults}
                 columns={columns}
-                rowKey={(r) => `ki-${r.position.id}-${r.date}`}
+                rowKey={(r) => `ki-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -725,7 +732,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={couponResults}
                 columns={columns}
-                rowKey={(r) => `cp-${r.position.id}-${r.date}`}
+                rowKey={(r) => `cp-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -742,7 +749,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={falseKoResults}
                 columns={columns}
-                rowKey={(r) => `fko-${r.position.id}-${r.date}`}
+                rowKey={(r) => `fko-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -759,7 +766,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={falseKiResults}
                 columns={columns}
-                rowKey={(r) => `fki-${r.position.id}-${r.date}`}
+                rowKey={(r) => `fki-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -776,7 +783,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={kiDateResults}
                 columns={columns}
-                rowKey={(r) => `kid-${r.position.id}-${r.date}`}
+                rowKey={(r) => `kid-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}
@@ -793,7 +800,7 @@ export default function ContractCheck() {
               <Table
                 dataSource={falseCouponResults}
                 columns={columns}
-                rowKey={(r) => `fcp-${r.position.id}-${r.date}`}
+                rowKey={(r) => `fcp-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
                 scroll={{ x: 850 }}

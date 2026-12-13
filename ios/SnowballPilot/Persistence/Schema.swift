@@ -44,6 +44,7 @@ nonisolated enum Schema {
         "coupon_dates",
         "coupon_rate",
         "coupon_received",
+        "coupon_observations",
         "coupon_payment_dates",
     ]
 
@@ -128,6 +129,7 @@ nonisolated enum Schema {
         "coupon_dates": "TEXT DEFAULT ''",
         "coupon_rate": "REAL DEFAULT 0",
         "coupon_received": "TEXT DEFAULT '[]'",
+        "coupon_observations": "TEXT DEFAULT '[]'",
         "coupon_payment_dates": "TEXT DEFAULT '[]'",
     ]
 

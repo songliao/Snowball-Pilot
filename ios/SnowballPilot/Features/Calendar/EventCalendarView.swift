@@ -5,6 +5,7 @@ import SwiftUI
 struct EventCalendarView: View {
     @Environment(AppServices.self) private var services
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var monthOffset = 0 // 相对当月的偏移
     @State private var selectedDate: Date?
 
@@ -17,9 +18,10 @@ struct EventCalendarView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    calendarCard
-                    eventsCard
+                let layout = sizeClass == .regular ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 16))
+                layout {
+                    calendarCard.frame(maxWidth: .infinity)
+                    eventsCard.frame(maxWidth: .infinity)
                 }
                 .padding(16)
             }
@@ -218,7 +220,7 @@ struct EventCalendarView: View {
     private func dayTextColor(inMonth: Bool, isToday: Bool, isSelected: Bool) -> Color {
         if isSelected { return .white }
         if !inMonth { return Color(.tertiaryLabel) }
-        return isToday ? .accent : .primary
+        return isToday ? .accentColor : .primary
     }
 
     private func legendDot(color: Color, label: String) -> some View {
@@ -327,7 +329,7 @@ private struct EventRow: View {
     }
 
     private var structureColor: Color {
-        event.position.structureType == .snowball ? .purple : .orange
+        event.position.structureType == .snowball ? .blue : .purple
     }
 
     private var subtitle: String {

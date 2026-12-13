@@ -33,7 +33,7 @@ final class AlertNotificationScheduler {
         var fired: [UNMutableNotificationContent] = []
         for alert in alerts {
             for reason in alert.reasons {
-                let key = "\(today)|\(alert.id)|\(reason.label)"
+                let key = "\(today)|\(alert.viewID)|\(reason.label)"
                 guard !notifiedKeys.contains(key) else { continue }
                 notifiedKeys.insert(key)
                 let content = UNMutableNotificationContent()

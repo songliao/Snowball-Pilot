@@ -1,75 +1,85 @@
-import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Card, Table, Button, Popconfirm, Space, Tag, message, Segmented } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { DatePicker, InputNumber, Button, Drawer, Dropdown, Input, Modal, Select, Segmented, Table, Tag, message, Checkbox, Popover } from 'antd'
 import type { TableProps } from 'antd'
-import { EyeOutlined, DeleteOutlined, DownloadOutlined, UploadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { usePositionStore } from '../stores/positionStore'
 import { useMarketStore } from '../stores/marketStore'
-import { formatMoney, formatPercent, formatDate, STATUS_MAP } from '../utils/format'
-import type { PositionData } from '../utils/calc'
-
-// 下一敲出观察日：今天及之后（含今天）最近的观察日；若都已过去则不显示，不取过去的日期
-function getNextKo(p: PositionData): { date: string | null; barrierPrice: number | null } {
-  const dates: string[] = p.knock_out_dates ? JSON.parse(p.knock_out_dates) : []
-  const barriers: number[] = p.knock_out_barriers ? JSON.parse(p.knock_out_barriers) : []
-  if (!dates.length) return { date: null, barrierPrice: null }
-  const today = dayjs().startOf('day')
-  const idx = dates.findIndex((d) => !dayjs(d).startOf('day').isBefore(today))
-  if (idx < 0) return { date: null, barrierPrice: null }
-  const barrierPct = barriers[idx]
-  const barrierPrice =
-    barrierPct != null && p.initial_price ? p.initial_price * (barrierPct / 100) : null
-  return { date: dates[idx], barrierPrice }
-}
+import { useAlertSettingsStore } from '../stores/alertSettingsStore'
+import { computeAlerts } from '../utils/alerts'
+import { formatMoney, STATUS_MAP } from '../utils/format'
+import { cushionBucket, alertKey, positionKey, settled, schedule, distance } from '../utils/portfolio'
+import type { PositionData } from '../types/position'
+import ObservationPlan from '../components/ObservationPlan'
 
 export default function Positions() {
-  const { positions, loading, fetchAll, remove } = usePositionStore()
-  const { latestPrices, fetchLatestPrice } = useMarketStore()
+  const {positions,loading,fetchAll,remove} = usePositionStore()
+  const {latestPrices,quoteInfo,failed,fetchLatestPrice,fetchBatchLatest} = useMarketStore()
+  const config = useAlertSettingsStore()
   const navigate = useNavigate()
-  const [deletingId, setDeletingId] = useState<number | null>(null)
-  // 持仓列表默认仅展示存续合约；可切换为全部（含已了结）
-  const [showAll, setShowAll] = useState(false)
-  const isSettled = (p: PositionData) => p.status === 'knocked_out' || p.status === 'matured'
-
-  // 排序状态持久化：用户调整排序后，下次进入仍保持
-  const [sortField, setSortField] = useState<string | undefined>(() => {
-    return localStorage.getItem('positions_sort_field') || undefined
-  })
-  const [sortOrder, setSortOrder] = useState<'ascend' | 'descend' | undefined>(() => {
-    const v = localStorage.getItem('positions_sort_order')
-    return v === 'ascend' || v === 'descend' ? v : undefined
-  })
-  const handleTableChange: TableProps<PositionData>['onChange'] = (_pagination, _filters, sorter) => {
-    // 仅处理单列排序（当前未启用多列排序）
-    const s = Array.isArray(sorter) ? sorter[0] : sorter
-    const field = (s?.field ?? s?.columnKey ?? s?.key) as string | undefined
-    const order = (s?.order ?? undefined) as 'ascend' | 'descend' | undefined
-    setSortField(field)
-    setSortOrder(order)
-    if (field && order) {
-      localStorage.setItem('positions_sort_field', field)
-      localStorage.setItem('positions_sort_order', order)
-    } else {
-      // 取消排序时清除持久化
-      localStorage.removeItem('positions_sort_field')
-      localStorage.removeItem('positions_sort_order')
-    }
+  const [params,setParams] = useSearchParams()
+  const [menu,setMenu] = useState<{x:number;y:number;p:PositionData}>()
+  const [selected,setSelected] = useState('')
+  const [,setDeletingId] = useState<number|null>(null)
+  const [compact,setCompact] = useState(localStorage.getItem('compact')==='true')
+  const [widths,setWidths] = useState<Record<string,number>>(()=>JSON.parse(localStorage.getItem('portfolioWidths')||'{}'))
+  const [layout,setLayout] = useState<Record<string,string[]>>(()=>JSON.parse(localStorage.getItem('portfolioOrder')||'{}'))
+  const [hidden,setHidden] = useState<string[]>(() => (localStorage.getItem('hiddenCols')||'').split(',').filter(Boolean))
+  const [refreshing,setRefreshing] = useState(false)
+  const [sort,setSort] = useState(localStorage.getItem('portfolioSort') || 'next:ascend')
+  const [field,order] = sort.split(':')
+  const current = positions.find(p=>positionKey(p)===selected)
+  const q = params.get('q') || ''
+  const status = params.get('status') || 'active'
+  const kind = params.get('type') || '全部'
+  const view = params.get('view') || '盯市'
+  const risk = params.get('risk') || '全部风险'
+  const when = params.get('today') || '全部日期'
+  const rangeStart = params.get('start')
+  const rangeEnd = params.get('end')
+  const today = dayjs().format('YYYY-MM-DD')
+  function change(key:string,value:string) {
+    const next = new URLSearchParams(params)
+    value ? next.set(key,value) : next.delete(key)
+    if(key!=='page') {next.delete('page');setSelected('')}
+    if(key==='today') {next.delete('start');next.delete('end')}
+    setParams(next,{replace:true})
   }
-
-  useEffect(() => {
-    fetchAll()
-  }, [fetchAll])
-
-  useEffect(() => {
-    const codes = Array.from(
-      new Set(positions.map((p) => p.underlying_code).filter((c): c is string => !!c))
-    )
-    codes.forEach((code) => {
-      if (latestPrices[code] == null) fetchLatestPrice(code)
-    })
-  }, [positions, latestPrices, fetchLatestPrice])
-
+  useEffect(()=>{fetchAll()},[fetchAll])
+  const codes = useMemo(()=>Array.from(new Set(positions.map(p=>p.underlying_code || '').filter(Boolean))),[positions])
+  useEffect(()=>{codes.forEach(code=>void fetchLatestPrice(code))},[codes,fetchLatestPrice])
+  const alerts = computeAlerts(positions, latestPrices, config)
+  const price = (p:PositionData) => latestPrices[p.underlying_code || '']
+  const info = (p:PositionData) => (failed[p.underlying_code || '']?'更新失败 · ':'')+(quoteInfo[p.underlying_code || '']||'暂无行情')
+  const ki = (p:PositionData) => Number(p.initial_price)*Number(p.knock_in_barrier)
+  const plans = useMemo(()=>new Map(positions.map(p=>[positionKey(p),schedule(p)])),[positions])
+  const plan = (p:PositionData)=>plans.get(positionKey(p)) || []
+  const rows = positions.filter(p=>{
+    if(params.has('cushion') && params.get('cushion')!==cushionBucket(p,price(p)))return false
+    if(params.has('broker') && params.get('broker')!==(p.broker||'未填写'))return false
+    if(status==='active' && settled(p) || status==='ki' && p.status!=='knocked_in' || status==='settled' && !settled(p)) return false
+    if(kind!=='全部' && p.structure_type!==kind) return false
+    if(![p.broker,p.product_name,p.contract_no,p.underlying,p.underlying_code].join(' ').toLowerCase().includes(q.trim().toLowerCase())) return false
+    if(risk==='行情异常') { if(price(p) && !failed[p.underlying_code||'']) return false }
+    else if(risk!=='全部风险' && !alerts.some(a=>alertKey(a)===positionKey(p) && a.reasons.some(r=>r.label.includes(risk)))) return false
+    if(when==='自定义')return !settled(p) && plan(p).some(e=>(!rangeStart||e.date>=rangeStart)&&(!rangeEnd||e.date<=rangeEnd))
+    if(when==='本月')return !settled(p) && plan(p).some(e=>e.date>=today && e.date.slice(0,7)===today.slice(0,7))
+    return when==='全部日期' || !settled(p) && plan(p).some(e=>when==='7天内'
+      ? e.date>=today && e.date<=dayjs().add(6,'day').format('YYYY-MM-DD')
+      : e.date===today && (when==='今天'||e.kind===when))
+  })
+  const nextEvent = (p:PositionData) => settled(p) ? undefined : plan(p).find(e=>e.date>=today)
+  const detail = (p:PositionData,edit=false) => navigate('/positions/'+p.structure_type+'/'+p.id+(edit?'/edit':''),{state:{from:'/positions?'+params}})
+  useEffect(()=>{
+    const keydown = (e:KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f') {
+        e.preventDefault()
+        document.getElementById('position-search')?.focus()
+      }
+    }
+    window.addEventListener('keydown',keydown)
+    return ()=>window.removeEventListener('keydown',keydown)
+  },[])
   const handleDelete = async (id: number, structureType: string) => {
     setDeletingId(id)
     try {
@@ -122,309 +132,159 @@ export default function Positions() {
     }
   }
 
-  // 下一派息观察日及其对应派息障碍价格（仅凤凰使用）
-  function getNextCoupon(p: PositionData): { date: string | null; barrierPrice: number | null } {
-    const dates: string[] = p.coupon_dates ? JSON.parse(p.coupon_dates) : []
-    if (!dates.length) return { date: null, barrierPrice: null }
-    const today = dayjs().startOf('day')
-    // 仅取今天及之后（含今天）的观察日；若都已过去则不显示，不取过去的日期
-    const idx = dates.findIndex((d) => !dayjs(d).startOf('day').isBefore(today))
-    if (idx < 0) return { date: null, barrierPrice: null }
-    // coupon_barrier 存为小数（如 0.8 表示 80%）
-    const barrierPrice =
-      p.initial_price != null && p.coupon_barrier != null
-        ? p.initial_price * (p.coupon_barrier as number)
-        : null
-    return { date: dates[idx], barrierPrice }
+  type Column = NonNullable<TableProps<PositionData>['columns']>[number]
+  const column = (key:string,title:string,width:number,display:(p:PositionData)=>React.ReactNode,
+    value?:(p:PositionData)=>string|number|undefined):Column => ({
+      key,title,width:widths[key]||width,align:['notional','price','margin','payoff'].includes(key)?'right':'left',render:(_,p)=>display(p),
+      sorter:value ? (a,b) => {
+        const x=value(a),y=value(b)
+        if(x==null || y==null) return ((x==null?1:0)-(y==null?1:0))*(order==='descend'?-1:1)
+        return x<y?-1:x>y?1:0
+      }:undefined,
+      sortOrder:field===key ? (order==='ascend'?'ascend':'descend') : null
+    })
+  const columns:Column[] = [
+    {...column('contract','合约 / 标的',178,p=><><b>{p.contract_no || p.product_name || positionKey(p)}</b>
+      <small>{p.structure_type==='phoenix'?'凤凰':'雪球'} · {p.underlying_code}</small></>,p=>p.contract_no),fixed:'left'},
+    column('notional','名义本金',126,p=>formatMoney(p.notional||0),p=>p.notional),
+    column('price','现价',155,p=><>{price(p)?.toFixed(2)||'—'}<small>{info(p)}</small></>,price),
+    column('ki','敲入距离',140,p=>settled(p)?'—':p.status==='knocked_in'?'已敲入':distance(price(p),ki(p),true),
+      p=>price(p)&&ki(p)&&!settled(p)&&!p.is_ki?1-ki(p)/price(p):undefined),
+    column('next','下一观察',148,p=>{
+      const e=nextEvent(p)
+      return e?<>{e.date.slice(5)} · {e.kind}<small>{distance(price(p),e.level)}</small></>:'—'
+    },p=>nextEvent(p)?.date),
+    column('margin','保证金',124,p=>formatMoney((p.notional||0)*(p.margin_ratio||0)),p=>(p.notional||0)*(p.margin_ratio||0)),
+    column('payoff','了结净收益',132,p=>!settled(p)?'—':p.termination_payoff==null?'待结算':formatMoney(p.termination_payoff),p=>settled(p)?p.termination_payoff??undefined:undefined),
+    column('broker','交易对手',142,p=>p.broker||'—',p=>p.broker),
+    column('start','起息日',130,p=>p.trade_start_date,p=>p.trade_start_date),
+    column('end','最后敲出观察日',164,p=>plan(p).filter(e=>e.kind==='敲出').at(-1)?.date,p=>plan(p).filter(e=>e.kind==='敲出').at(-1)?.date),
+    column('status','状态',100,p=><Tag color={STATUS_MAP[p.status||'']?.color}>{STATUS_MAP[p.status||'']?.label||'待核'}</Tag>),
+    column('more','',60,p=><Dropdown menu={{items:[{key:'detail',label:'完整详情'},{key:'edit',label:'编辑合约'},{key:'delete',label:'删除',danger:true}],
+      onClick:({key,domEvent})=>{
+        domEvent.stopPropagation()
+        if(key!=='delete') return detail(p,key==='edit')
+        Modal.confirm({title:'永久删除 '+(p.contract_no||positionKey(p))+' 及其事件记录？',okText:'删除',okButtonProps:{danger:true},
+          onOk:()=>handleDelete(p.id!,p.structure_type!)})
+      }}} trigger={['click']}><Button aria-label="更多操作" onClick={e=>e.stopPropagation()} type="text">•••</Button></Dropdown>)
+  ]
+  const choices = view==='资金'?['notional','margin','payoff','broker']:view==='条款'?['broker','start','end','notional']:['notional','price','ki','next']
+  const ordered = [...new Set([...(layout[view]||[]),...choices])].filter(key=>choices.includes(key))
+  const findCol = (key:string)=>columns.find(c=>c.key===key)!
+  const visible = ['contract',...ordered.filter(k=>!hidden.includes(k)),'status','more'].map(findCol)
+  function reorder(index:number,step:number){
+    const next=[...ordered]
+    next.splice(index+step,0,...next.splice(index,1))
+    const updated={...layout,[view]:next}
+    setLayout(updated)
+    localStorage.setItem('portfolioOrder',JSON.stringify(updated))
   }
-
-  // 敲出距离 = 1 - 敲出障碍价格 / 现价
-  function getKoDistance(p: PositionData): number | null {
-    const { barrierPrice } = getNextKo(p)
-    const price = latestPrices[p.underlying_code]
-    if (barrierPrice == null || price == null || price === 0) return null
-    return 1 - barrierPrice / price
+  const [sortCol] = visible.filter(c=>c.key===field)
+  const sorted = [...rows]
+  if(typeof sortCol?.sorter==='function') sorted.sort(sortCol.sorter)
+  if(sortCol && order==='descend') sorted.reverse()
+  const page = Math.min(Number(params.get('page'))||1,Math.ceil(rows.length/15)||1)
+  function move(step:number) {
+    const index=sorted.findIndex(p=>positionKey(p)===selected)+step
+    if(!sorted[index]) return
+    setSelected(positionKey(sorted[index]))
+    change('page',String(Math.floor(index/15)+1))
   }
-
-  // 派息距离 = 1 - 派息障碍价格 / 现价（仅凤凰使用）
-  function getCouponDistance(p: PositionData): number | null {
-    const { barrierPrice } = getNextCoupon(p)
-    const price = latestPrices[p.underlying_code]
-    if (barrierPrice == null || price == null || price === 0) return null
-    return 1 - barrierPrice / price
-  }
-
-  // 敲入距离 = 1 - 敲入障碍价格 / 现价（正=未敲入，负=已敲入）
-  function getKiDistance(p: PositionData): number | null {
-    const code = p.underlying_code
-    if (code == null || p.knock_in_barrier == null || !p.initial_price) return null
-    const kiPrice = p.initial_price * p.knock_in_barrier
-    if (kiPrice <= 0) return null
-    const price = latestPrices[code]
-    if (price == null || price === 0) return null
-    return 1 - kiPrice / price
-  }
-
-  const buildColumns = (isPhoenix: boolean): TableProps<PositionData>['columns'] => {
-    // 百分比列宽：随页面宽度等比伸缩，各列相对均衡
-    const W = isPhoenix
-      ? { contract: '11%', date: '6.5%', underlying: '8%', price: '8%', couponDate: '8%', couponBarrier: '7.5%', koDate: '8%', koBarrier: '9.5%', kiDistance: '9.5%', notional: '8.5%', margin: '7%', status: '6.5%' }
-      : { contract: '12%', date: '8%', underlying: '9.5%', price: '8.5%', koDate: '9.5%', koBarrier: '10%', kiDistance: '10%', notional: '9%', margin: '8.5%', status: '8%' }
-    const cols: TableProps<PositionData>['columns'] = [
-      {
-        title: '合约编号',
-        dataIndex: 'contract_no',
-        key: 'contract_no',
-        width: W.contract,
-        ellipsis: true,
-        className: `contract-no-col contract-no-col--${isPhoenix ? 'phoenix' : 'snow'}`,
-        onHeaderCell: () => ({ className: `contract-no-col contract-no-col--${isPhoenix ? 'phoenix' : 'snow'}` }),
-        render: (v: string) => (
-          <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {v || '—'}
-          </span>
-        )
-      },
-      {
-        title: '起息日',
-        key: 'trade_start_date',
-        width: W.date,
-        className: 'trade-date-col',
-        onHeaderCell: () => ({ className: 'trade-date-col' }),
-        sorter: (a, b) => (a.trade_start_date || '').localeCompare(b.trade_start_date || ''),
-        render: (_, r) => (r.trade_start_date ? dayjs(r.trade_start_date).format('YY-MM-DD') : '—')
-      },
-      {
-        title: '挂钩标的',
-        key: 'underlying_code',
-        width: W.underlying,
-        ellipsis: true,
-        render: (_, r) => r.underlying_code || r.underlying || '—'
-      },
-      {
-      title: '标的现价',
-      key: 'underlying_price',
-      width: W.price,
-      ellipsis: true,
-        align: 'right',
-        render: (_, r) => {
-          const price = latestPrices[r.underlying_code]
-          return price != null ? price.toFixed(2) : '—'
-        }
-      },
-      {
-        title: '敲出观察日',
-        key: 'next_ko_date',
-        width: W.koDate,
-        sorter: (a, b) => (getNextKo(a).date || '').localeCompare(getNextKo(b).date || ''),
-        render: (_, r) => {
-          const { date } = getNextKo(r)
-          return date ? dayjs(date).format('YY-MM-DD') : '—'
-        }
-      },
-      {
-        title: '敲出距离',
-        key: 'next_ko_barrier',
-        width: W.koBarrier,
-        align: 'right',
-        onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-        sorter: (a, b) => (getKoDistance(a) ?? -Infinity) - (getKoDistance(b) ?? -Infinity),
-        render: (_, r) => {
-          const d = getKoDistance(r)
-          if (d == null) return '—'
-          const color = d > 0 ? '#52c41a' : d < 0 ? '#ff4d4f' : undefined
-          return <span style={{ color }}>{formatPercent(d)}</span>
-        }
-      },
-      {
-        title: '敲入距离',
-        key: 'knock_in_distance',
-        width: W.kiDistance,
-        align: 'right',
-        onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-        sorter: (a, b) => (getKiDistance(a) ?? -Infinity) - (getKiDistance(b) ?? -Infinity),
-        render: (_, r) => {
-          const d = getKiDistance(r)
-          if (d == null) return '—'
-          const color = d > 0 ? '#52c41a' : d < 0 ? '#ff4d4f' : undefined
-          return <span style={{ color }}>{formatPercent(d)}</span>
-        }
-      },
-      {
-        title: '名义本金',
-        dataIndex: 'notional',
-        key: 'notional',
-        width: W.notional,
-        align: 'right',
-        render: (v: number) => (v != null ? formatMoney(v) : '—')
-      },
-      {
-      title: '保证金',
-      dataIndex: 'margin_ratio',
-      key: 'margin_ratio',
-      width: W.margin,
-      ellipsis: true,
-        align: 'right',
-        render: (v: number) => (v != null ? formatPercent(v) : '—')
-      },
-      {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      width: W.status,
-      render: (v: string) =>
-        v ? (
-          <Tag className={`status-tag status-tag--${v}`}>{STATUS_MAP[v]?.label || v}</Tag>
-        ) : (
-          '—'
-        )
-      },
-      {
-        title: '操作',
-        key: 'action',
-        width: 72,
-        align: 'right',
-        render: (_, r) => (
-          <Space size={4}>
-            <Button
-              type="text"
-              size="small"
-              className="icon-btn"
-              title="查看"
-              onClick={(e) => {
-                e.stopPropagation()
-                navigate(`/positions/${r.structure_type}/${r.id}`, { state: { from: '/positions' } })
-              }}
-            >
-              <span className="nav-icon-circle">
-                <EyeOutlined />
-              </span>
-            </Button>
-            <Popconfirm
-              title="删除该持仓？"
-              description={`将永久删除 ${r.contract_no || r.id} 的持仓记录`}
-              okText="删除"
-              okButtonProps={{ danger: true }}
-              cancelText="取消"
-              onConfirm={(e) => {
-                e?.stopPropagation()
-                handleDelete(r.id, r.structure_type)
-              }}
-              onCancel={(e) => e?.stopPropagation()}
-            >
-              <Button
-                type="text"
-                size="small"
-                className="icon-btn"
-                danger
-                title="删除"
-                loading={deletingId === r.id}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <span className="nav-icon-circle">
-                  <DeleteOutlined />
-                </span>
-              </Button>
-            </Popconfirm>
-          </Space>
-        )
+  useEffect(()=>{
+    const keyboard=(e:KeyboardEvent)=>{
+      if((e.target as HTMLElement).closest('input,textarea,button,.ant-select,.ant-modal'))return
+      if(e.key==='Escape'){setMenu(undefined);setSelected('')}
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+        e.preventDefault()
+        if(!current && sorted.length)setSelected(positionKey(sorted[(page-1)*15]))
+        else move(e.key==='ArrowDown'?1:-1)
       }
-    ]
-
-    if (isPhoenix) {
-      const insertAt = cols.findIndex((c) => c.key === 'next_ko_date')
-      cols.splice(insertAt, 0, {
-        title: '派息观察日',
-        key: 'next_coupon_date',
-        width: W.couponDate,
-        sorter: (a, b) => (getNextCoupon(a).date || '').localeCompare(getNextCoupon(b).date || ''),
-        render: (_, r: PositionData) => {
-          const { date } = getNextCoupon(r)
-          return date ? dayjs(date).format('YY-MM-DD') : '—'
-        }
-      })
-      cols.splice(insertAt + 1, 0, {
-        title: '派息距离',
-        key: 'next_coupon_barrier',
-        width: W.couponBarrier,
-        align: 'right',
-        onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-        sorter: (a, b) => (getCouponDistance(a) ?? -Infinity) - (getCouponDistance(b) ?? -Infinity),
-        render: (_, r: PositionData) => {
-          const d = getCouponDistance(r)
-          if (d == null) return '—'
-          const color = d > 0 ? '#52c41a' : d < 0 ? '#ff4d4f' : undefined
-          return <span style={{ color }}>{formatPercent(d)}</span>
-        }
-      })
+      if(!current)return
+      if(e.key==='Enter')detail(current)
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'){e.preventDefault();detail(current,true)}
     }
-    return cols.map((c) =>
-      'sorter' in c && c.sorter
-        ? { ...c, sortOrder: c.key === sortField ? (sortOrder ?? null) : null }
-        : c
-    )
-  }
-  const snowballColumns = buildColumns(false)
-  const phoenixColumns = buildColumns(true)
-
-  const visiblePositions = showAll ? positions : positions.filter((p) => !isSettled(p))
-  const snowballList = visiblePositions.filter((p) => p.structure_type === 'snowball')
-  const phoenixList = visiblePositions.filter((p) => p.structure_type === 'phoenix')
-
-  const renderTable = (data: PositionData[], cols: TableProps<PositionData>['columns']) => (
-    <Table<PositionData>
-      rowKey="id"
-      loading={loading}
-      columns={cols}
-      dataSource={data}
-      pagination={{ pageSize: 12, hideOnSinglePage: true }}
-      locale={{ emptyText: '暂无持仓' }}
-      onChange={handleTableChange}
-      onRow={(record) => ({
-        style: { cursor: 'pointer' },
-        onClick: () => navigate(`/positions/${record.structure_type}/${record.id}`, { state: { from: '/positions' } })
-      })}
-    />
-  )
-
-  return (
-    <div>
-      <div className="page-header" style={{ marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0 }}>持仓管理</h2>
-        <Space size={8}>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
-            导出
-          </Button>
-          <Button icon={<UploadOutlined />} loading={importing} onClick={handleImport}>
-            导入
-          </Button>
-          <Segmented
-            value={showAll ? 'all' : 'active'}
-            onChange={(v) => setShowAll(v === 'all')}
-            options={[
-              { label: '存续合约', value: 'active' },
-              { label: '全部合约', value: 'all' }
-            ]}
-          />
-        </Space>
-      </div>
-
-      <Card
-        variant="borderless"
-        className="content-card"
-        style={{ marginBottom: 16 }}
-        title="雪球"
-      >
-        {renderTable(snowballList, snowballColumns)}
-      </Card>
-
-      <Card
-        variant="borderless"
-        className="content-card"
-        title="凤凰"
-      >
-        {renderTable(phoenixList, phoenixColumns)}
-      </Card>
+    const close=()=>setMenu(undefined)
+    window.addEventListener('keydown',keyboard)
+    window.addEventListener('click',close)
+    return ()=>{window.removeEventListener('keydown',keyboard);window.removeEventListener('click',close)}
+  })
+  const picker=(key:string,value:string,options:string[])=><Select aria-label={key==='risk'?'风险筛选':'观察日期'} value={value}
+    style={{minWidth:120}} onChange={v=>change(key,v)} options={options.map(v=>({value:v,label:['敲出','派息'].includes(v)&&key==='today'?'今日'+v:v}))}/>
+  return <div className="desk">
+    <div className="desk-head"><h2>持仓管理</h2><span>{rows.length} / {positions.length} 笔</span><span className="grow"/>
+      <Button loading={refreshing} onClick={async()=>{setRefreshing(true);try{await fetchBatchLatest(codes)}finally{setRefreshing(false)}}}>刷新行情</Button>
+      <Button loading={importing} onClick={handleImport}>导入 CSV</Button>
+      <Button loading={exporting} onClick={handleExport}>导出全部</Button>
+      <Dropdown menu={{items:[{key:'snowball',label:'新增雪球'},{key:'phoenix',label:'新增凤凰'}],onClick:({key})=>navigate('/positions/new?type='+key)}} trigger={['click']}>
+        <Button type="primary">新增合约 ▾</Button>
+      </Dropdown>
     </div>
-  )
+    <section className="risk-panel">
+      <div className="desk-head">
+        <Input id="position-search" autoFocus={params.has('focus')} style={{flex:'1 1 220px'}} allowClear placeholder="合约编号、标的、名称或交易对手" value={q} onChange={e=>change('q',e.target.value)}/>
+        <Segmented value={kind} onChange={v=>change('type',v)} options={[{label:'全部',value:'全部'},{label:'雪球',value:'snowball'},{label:'凤凰',value:'phoenix'}]}/>
+        <Segmented value={status} onChange={v=>change('status',v)} options={['active','ki','settled','all'].map((value,i)=>({value,label:['存续','已敲入','已了结','全部'][i]}))}/>
+      </div>
+      <div className="desk-head">
+        {['broker','cushion'].filter(key=>params.has(key)).map(key=><Tag key={key} closable onClose={()=>change(key,'')}>{params.get(key)}</Tag>)}
+        {picker('risk',risk,['全部风险','敲入','敲出','派息','行情异常'])}
+        {picker('today',when,['全部日期','今天','7天内','本月','自定义','敲出','派息'])}
+        {when==='自定义' && <DatePicker.RangePicker value={rangeStart&&rangeEnd?[dayjs(rangeStart),dayjs(rangeEnd)]:null} onChange={dates=>{
+          const next=new URLSearchParams(params)
+          if(dates){next.set('start',dates[0]!.format('YYYY-MM-DD'));next.set('end',dates[1]!.format('YYYY-MM-DD'))}
+          else {next.delete('start');next.delete('end')}
+          next.delete('page')
+          setParams(next,{replace:true})
+        }}/>}
+        <Button type="text" onClick={()=>setParams({},{replace:true})}>重置</Button><span className="grow"/>
+        <Segmented value={view} options={['盯市','资金','条款']} onChange={v=>change('view',v)}/>
+        <Popover trigger="click" content={<div className="column-options">
+          <Checkbox checked={compact} onChange={e=>{setCompact(e.target.checked); localStorage.setItem('compact',String(e.target.checked))}}>紧凑行距</Checkbox>
+          {ordered.map(findCol).map((c,index)=><div className="column-choice" key={c.key}><Checkbox checked={!hidden.includes(String(c.key))} onChange={e=>{
+            const next=e.target.checked?hidden.filter(x=>x!==c.key):[...hidden,String(c.key)]
+            setHidden(next);localStorage.setItem('hiddenCols',next.join(','))
+          }}>{String(c.title)}</Checkbox>
+            <InputNumber size="small" min={95} max={400} step={10} aria-label={String(c.title)+'宽度'} value={Number(c.width)} onChange={width=>{
+              if(!width)return
+              const next={...widths,[String(c.key)]:width}
+              setWidths(next);localStorage.setItem('portfolioWidths',JSON.stringify(next))
+            }}/>
+            <Button size="small" aria-label="左移" disabled={!index} onClick={()=>reorder(index,-1)}>←</Button>
+            <Button size="small" aria-label="右移" disabled={index===ordered.length-1} onClick={()=>reorder(index,1)}>→</Button>
+          </div>)}</div>}><Button>显示设置</Button></Popover>
+      </div>
+      <Table<PositionData> rowKey={positionKey} loading={loading} size={compact?'small':'middle'} columns={visible}
+        dataSource={rows} scroll={{x:visible.reduce((sum,col)=>sum+Number(col.width),0),y:'calc(100vh - 380px)'}} pagination={{current:page,pageSize:15,showSizeChanger:false,hideOnSinglePage:true}}
+        locale={{emptyText:positions.length?'没有符合条件的合约，请调整筛选或重置':'暂无持仓，请新增合约或导入 CSV'}}
+        onChange={(pagination,_,sorter,extra)=>{
+          change('page',String(pagination.current||1))
+          if(extra.action==='sort'&&!Array.isArray(sorter)){
+            const next=sorter.order?sorter.columnKey+':'+sorter.order:''
+            setSort(next);localStorage.setItem('portfolioSort',next)
+          }
+        }}
+        rowClassName={p=>positionKey(p)===selected?'chosen':''}
+        onRow={p=>({tabIndex:0,onContextMenu:e=>{
+          e.preventDefault()
+          setMenu({x:Math.min(window.innerWidth-175,e.clientX),y:Math.min(window.innerHeight-150,e.clientY),p})
+        },style:{cursor:'pointer'},onClick:()=>setSelected(positionKey(p)),onDoubleClick:()=>detail(p),
+          onKeyDown:e=>{if(e.key==='Enter'&&e.target===e.currentTarget) {e.stopPropagation();detail(p)}}})}/>
+    </section>
+    {menu && <div className="review-pane" style={{position:'fixed',left:menu.x,top:menu.y,zIndex:1100,padding:6,gap:2}}>
+      <Button type="text" onClick={()=>setSelected(positionKey(menu.p))}>快速预览</Button>
+      <Button type="text" onClick={()=>detail(menu.p)}>查看完整详情</Button>
+      <Button type="text" onClick={()=>detail(menu.p,true)}>编辑合约</Button>
+    </div>}
+    <Drawer open={!!current} mask={false} width="min(440px,45vw)" onClose={()=>setSelected('')}
+      title={current?.contract_no||current?.product_name||'合约预览'} extra={<><Button onClick={()=>move(-1)}>上一笔</Button><Button onClick={()=>move(1)}>下一笔</Button></>}>
+      {current && <div className="desk">
+        <div className="desk-head"><Button type="primary" onClick={()=>detail(current)}>完整详情</Button><Button onClick={()=>detail(current,true)}>编辑合约</Button></div>
+        <h3>{current.underlying_code} · {price(current)?.toFixed(2)||'—'}</h3><small>{info(current)}</small>
+        <p>{current.broker} · 名义本金 {formatMoney(current.notional||0)}</p>
+        <p>敲入线 {ki(current)>0?ki(current).toFixed(2):'—'} · {distance(price(current),ki(current),true)}</p>
+        <Button onClick={()=>navigate('/positions/new?type='+current.structure_type+'&copy='+current.id)}>复制条款新建</Button>
+        <ObservationPlan position={current}/>
+      </div>}
+    </Drawer>
+  </div>
 }

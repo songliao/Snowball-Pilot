@@ -148,6 +148,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -193,6 +194,7 @@
         "coupon_dates": "[\"2025-09-10\",\"2025-12-10\",\"2026-03-10\"]",
         "coupon_rate": 0.042,
         "coupon_received": "[{\"date\":\"2025-09-10\",\"amount\":4200}]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[\"2025-09-15\",\"2025-12-15\"]",
         "structure_type": "phoenix"
       },
@@ -238,6 +240,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -285,6 +288,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -335,6 +339,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -385,6 +390,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -435,6 +441,7 @@
         "coupon_dates": "[\"2025-09-10\",\"2025-12-10\",\"2026-03-10\"]",
         "coupon_rate": 0.042,
         "coupon_received": "[{\"date\":\"2025-09-10\",\"amount\":4200}]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[\"2025-09-15\",\"2025-12-15\"]",
         "structure_type": "phoenix"
       },
@@ -485,6 +492,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -535,6 +543,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -585,6 +594,7 @@
         "coupon_dates": "",
         "coupon_rate": 0,
         "coupon_received": "[]",
+        "coupon_observations": "[]",
         "coupon_payment_dates": "[]",
         "structure_type": "snowball"
       },
@@ -679,6 +689,7 @@
       "coupon_dates",
       "coupon_rate",
       "coupon_received",
+      "coupon_observations",
       "coupon_payment_dates"
     ],
     "exportPositions": [
@@ -720,6 +731,7 @@
         "",
         0,
         "[]",
+        "[]",
         "[]"
       ],
       [
@@ -760,10 +772,11 @@
         "[\"2025-09-10\",\"2025-12-10\",\"2026-03-10\"]",
         0.042,
         "[{\"date\":\"2025-09-10\",\"amount\":4200}]",
+        "[]",
         "[\"2025-09-15\",\"2025-12-15\"]"
       ]
     ],
-    "exportText": "structure_type,product_name,broker,contract_no,trade_start_date,underlying_code,notional,initial_price,knock_in_barrier,knock_in_strike,margin_ratio,knock_out_dates,knock_out_barriers,knock_in_observation,knock_in_participation,max_loss_pct,rebate_annual_pct,rebate_absolute_back_pct,rebate_absolute_front_pct,accrual_basis,accrual_settle_tplus,abs_fee_pct,annual_fee_pct,income_dividend_pct,notes,status,is_ki,knock_in_date,termination_date,termination_payoff,knock_out_coupons,knock_out_enhance_participation,maturity_coupon,coupon_barrier,coupon_dates,coupon_rate,coupon_received,coupon_payment_dates\r\nsnowball,中证1000雪球75-102,某某证券,SB-2025-001,2025-03-05,000852.SH,2000000,6213.44,0.75,100,0.12,\"[\"\"2025-09-05\"\",\"\"2026-03-05\"\",\"\"2026-09-07\"\"]\",\"[102,102,100]\",daily,100,1,8.5,0.5,0,both,2,0.15,0.3,10,\"含逗号, 引号\"\"测试\"\"\n换行\",active,0,,,0,\"[15.2,16.8,18.5]\",0,2.5,0,,0,[],[]\r\nphoenix,凤凰DCN季度派息,另一家期货,PH-2025-007,2025-06-10,000300.SH,1000000,3935.4,0.7,100,0.2,\"[\"\"2026-06-10\"\",\"\"2026-12-10\"\"]\",\"[103,100]\",daily,100,1,0,0,0,one,1,0.1,0,5,凤凰,active,0,,,0,,0,0,0.8,\"[\"\"2025-09-10\"\",\"\"2025-12-10\"\",\"\"2026-03-10\"\"]\",0.042,\"[{\"\"date\"\":\"\"2025-09-10\"\",\"\"amount\"\":4200}]\",\"[\"\"2025-09-15\"\",\"\"2025-12-15\"\"]\"\r\n",
+    "exportText": "structure_type,product_name,broker,contract_no,trade_start_date,underlying_code,notional,initial_price,knock_in_barrier,knock_in_strike,margin_ratio,knock_out_dates,knock_out_barriers,knock_in_observation,knock_in_participation,max_loss_pct,rebate_annual_pct,rebate_absolute_back_pct,rebate_absolute_front_pct,accrual_basis,accrual_settle_tplus,abs_fee_pct,annual_fee_pct,income_dividend_pct,notes,status,is_ki,knock_in_date,termination_date,termination_payoff,knock_out_coupons,knock_out_enhance_participation,maturity_coupon,coupon_barrier,coupon_dates,coupon_rate,coupon_received,coupon_observations,coupon_payment_dates\r\nsnowball,中证1000雪球75-102,某某证券,SB-2025-001,2025-03-05,000852.SH,2000000,6213.44,0.75,100,0.12,\"[\"\"2025-09-05\"\",\"\"2026-03-05\"\",\"\"2026-09-07\"\"]\",\"[102,102,100]\",daily,100,1,8.5,0.5,0,both,2,0.15,0.3,10,\"含逗号, 引号\"\"测试\"\"\n换行\",active,0,,,0,\"[15.2,16.8,18.5]\",0,2.5,0,,0,[],[],[]\r\nphoenix,凤凰DCN季度派息,另一家期货,PH-2025-007,2025-06-10,000300.SH,1000000,3935.4,0.7,100,0.2,\"[\"\"2026-06-10\"\",\"\"2026-12-10\"\"]\",\"[103,100]\",daily,100,1,0,0,0,one,1,0.1,0,5,凤凰,active,0,,,0,,0,0,0.8,\"[\"\"2025-09-10\"\",\"\"2025-12-10\"\",\"\"2026-03-10\"\"]\",0.042,\"[{\"\"date\"\":\"\"2025-09-10\"\",\"\"amount\"\":4200}]\",[],\"[\"\"2025-09-15\"\",\"\"2025-12-15\"\"]\"\r\n",
     "parseSamples": [
       {
         "sample": "a,b,c\r\n\"1,2\",\"he said \"\"hi\"\"\",\"line1\nline2\"\r\n\r\n,x,y\r\n",

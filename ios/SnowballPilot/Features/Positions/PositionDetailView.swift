@@ -12,6 +12,8 @@ struct PositionDetailView: View {
     @State private var knockInSheet = false
     @State private var settleSheet: SettleKind?
     @State private var dividendSheet = false
+    @State private var undoStatus = false
+    private var isSettled: Bool { position.status == .knockedOut || position.status == .matured }
     @State private var confirmingDelete = false
     @State private var errorMessage: String?
     @State private var showCopiedHint = false
@@ -75,6 +77,12 @@ struct PositionDetailView: View {
         List {
             headerSection
             priceSection
+            if isSettled {
+                LabeledContent("了结净收益", value: position.terminationPayoff.map { Format.pnlText($0) } ?? "待结算")
+            }
+            if position.structureType == .phoenix {
+                Button("登记派息到账") { dividendSheet = true }
+            }
             termsSection
             knockOutTermsSection
             if position.structureType == .phoenix {
@@ -119,9 +127,12 @@ struct PositionDetailView: View {
                     } label: {
                         Label("编辑合约", systemImage: "square.and.pencil")
                     }
+                    if isSettled {
+                        Button("撤销了结", role: .destructive) { undoStatus = true }
+                    } else {
                     if position.status == .knockedIn {
                         Button(role: .destructive) {
-                            applyStatus(.active, isKi: false)
+                            undoStatus = true
                         } label: {
                             Label("撤销敲入", systemImage: "arrow.uturn.backward")
                         }
@@ -144,6 +155,7 @@ struct PositionDetailView: View {
                         settleSheet = .maturity
                     } label: {
                         Label("登记到期了结", systemImage: "calendar.badge.checkmark")
+                    }
                     }
                     if position.structureType == .phoenix {
                         Button {
@@ -175,21 +187,29 @@ struct PositionDetailView: View {
         .sheet(item: $settleSheet) { kind in
             SettleSheet(position: position, kind: kind) { date, payoff in
                 let status: PositionStatus = kind == .knockOut ? .knockedOut : .matured
-                applyStatus(status, terminationDate: date, payoff: payoff)
+                guard applyStatus(status, terminationDate: date, payoff: .some(payoff)) else { return false }
                 services.createEvent(position,
                                      type: kind == .knockOut ? "knock_out" : "maturity",
                                      date: date,
                                      description: kind == .knockOut ? "敲出了结" : "到期了结")
                 reloadEvents()
+                return true
             }
         }
         .sheet(isPresented: $dividendSheet, onDismiss: { reloadEvents() }) {
             DividendSheet(position: position)
         }
+        .confirmationDialog(isSettled ? "撤销了结并清除结算日期和收益？" : "撤销敲入并清除敲入日期？", isPresented: $undoStatus, titleVisibility: .visible) {
+            Button("确认撤销", role: .destructive) {
+                if isSettled {
+                    applyStatus(position.isKi ? .knockedIn : .active, terminationDate: "", payoff: .some(nil))
+                } else { applyStatus(.active, isKi: false) }
+            }
+        }
         .confirmationDialog("确认删除该合约？", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                try? services.deletePosition(position)
-                dismiss()
+                do { try services.deletePosition(position); dismiss() }
+                catch { errorMessage = error.localizedDescription }
             }
         }
         .alert("操作失败", isPresented: Binding(
@@ -263,13 +283,14 @@ struct PositionDetailView: View {
     }
 
     private var structureColor: Color {
-        position.structureType == .snowball ? .purple : .orange
+        position.structureType == .snowball ? .blue : .purple
     }
 
     @ViewBuilder
     private var priceSection: some View {
         let price = services.latestPrices[position.underlyingCode]
-        Section("实时行情") {
+        Section("标的行情") {
+            Text(services.quoteLabel(position.underlyingCode)).font(.caption).foregroundStyle(.secondary)
             if let price {
                 let kiPrice = position.initialPrice * position.knockInBarrier
                 let margin = Calc.safetyMargin(currentPrice: price, knockInPrice: kiPrice)
@@ -305,7 +326,7 @@ struct PositionDetailView: View {
                                     .foregroundStyle(.secondary)
                                 Text(String(format: "%.2f", koPrice))
                                     .font(.subheadline.monospacedDigit())
-                                Text("距离 \(Format.signedPercent(gap))")
+                                Text(gap == 0 ? "恰在障碍线" : (gap > 0 ? "还需上涨 " : "高于 ") + Format.percent(abs(gap)))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(gap <= 0 ? Color.green : Color.red)
                             }
@@ -319,7 +340,7 @@ struct PositionDetailView: View {
                                     .foregroundStyle(.secondary)
                                 Text(String(format: "%.2f", cpPrice))
                                     .font(.subheadline.monospacedDigit())
-                                Text("距离 \(Format.signedPercent(gap))")
+                                Text(gap == 0 ? "恰在障碍线" : (gap > 0 ? "还需上涨 " : "高于 ") + Format.percent(abs(gap)))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(gap <= 0 ? Color.green : Color.red)
                             }
@@ -518,9 +539,9 @@ struct PositionDetailView: View {
         refreshingPrice = false
     }
 
-    private func applyStatus(_ status: PositionStatus,
+    @discardableResult private func applyStatus(_ status: PositionStatus,
                              isKi: Bool? = nil, knockInDate: String? = nil,
-                             terminationDate: String? = nil, payoff: Double?? = nil) {
+                             terminationDate: String? = nil, payoff: Double?? = nil) -> Bool {
         do {
             try services.updateStatus(showingPosition, status: status,
                                       isKi: isKi, knockInDate: knockInDate,
@@ -530,8 +551,10 @@ struct PositionDetailView: View {
             }
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
         reloadEvents()
+        return true
     }
 
     private func reloadEvents() {
@@ -554,7 +577,7 @@ private func eventTypeLabel(_ type: String) -> String {
 
 /// 敲入登记：选择敲入日期。
 private struct KnockInSheet: View {
-    let onDone: (String) -> Void
+    let onDone: (String) -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
@@ -562,7 +585,7 @@ private struct KnockInSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                DatePicker("敲入日期", selection: $date, displayedComponents: .date)
+                DatePicker("敲入日期", selection: $date, in: ...Date(), displayedComponents: .date)
             }
             .navigationTitle("标记敲入")
             .navigationBarTitleDisplayMode(.inline)
@@ -572,8 +595,7 @@ private struct KnockInSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("确认敲入") {
-                        onDone(AppDate.format(date))
-                        dismiss()
+                        if onDone(AppDate.format(date)) { dismiss() }
                     }
                 }
             }
@@ -586,24 +608,27 @@ private struct KnockInSheet: View {
 private struct SettleSheet: View {
     let position: Position
     let kind: PositionDetailView.SettleKind
-    let onDone: (String, Double?) -> Void
+    let onDone: (String, Double?) -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var payoffText = ""
+    @State private var loss = false
 
     var body: some View {
         NavigationStack {
             Form {
-                DatePicker(kind == .knockOut ? "敲出日期" : "到期日期", selection: $date, displayedComponents: .date)
+                DatePicker(kind == .knockOut ? "敲出日期" : "到期日期", selection: $date, in: ...Date(), displayedComponents: .date)
                 HStack {
-                    Text("了结收益")
+                    Text("净收益（元）")
                     Spacer()
                     TextField("选填", text: $payoffText)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 140)
                 }
+                Toggle("亏损", isOn: $loss)
+                Text(payoffText.isEmpty ? "待结算 · 未填写收益" : "请确认净收益及方向").font(.caption)
             }
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -614,9 +639,9 @@ private struct SettleSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("确认") {
                         let payoff = Double(payoffText)
-                        onDone(AppDate.format(date), payoff)
-                        dismiss()
-                    }
+                        guard payoffText.isEmpty || payoff?.isFinite == true else { return }
+                        if onDone(AppDate.format(date), payoff.map { loss ? -abs($0) : $0 }) { dismiss() }
+                    }.disabled(!payoffText.isEmpty && Double(payoffText)?.isFinite != true)
                 }
             }
         }
@@ -630,107 +655,74 @@ private struct DividendSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let position: Position
-    @State private var amounts: [String] = []
-    @State private var loaded = false
-    @State private var saveError: String?
+    @State private var period = ""
+    @State private var amount = ""
+    @State private var paid = Date()
+    @State private var error: String?
+
+    private var rows: [Calc.Receipt]? { Calc.ledger(position) }
+    private var existing: Calc.Receipt? { rows?.first { $0.observation == period } }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    ForEach(Array(dates.enumerated()), id: \.offset) { index, dateText in
-                        HStack {
-                            Text(dateText)
-                                .monospacedDigit()
-                            Spacer()
-                            TextField("派息金额", text: binding(index))
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 120)
+                if rows == nil {
+                    Text("旧派息记录无法与观察期可靠配对，已保留原数据。请先核对导出记录。")
+                } else {
+                    Picker("观察期", selection: $period) {
+                        Text("请选择").tag("")
+                        ForEach(Calc.stringArray(position.couponDates).filter { $0 <= AppDate.format(Date()) }, id: \.self) { day in
+                            Text(day).tag(day)
+                        }
+                    }.onChange(of: period) {
+                        amount = existing?.amount ?? ""
+                        paid = AppDate.parse(existing?.payment ?? "") ?? Date()
+                    }
+                    DatePicker("实际到账日", selection: $paid, in: ...Date(), displayedComponents: .date)
+                    TextField("到账金额（元）", text: $amount).keyboardType(.decimalPad)
+                    if let existing { Text("本期已收 \(existing.amount) 元，保存将更新本期记录。") }
+                    if let rows, !rows.isEmpty {
+                        Section("观察日 · 到账日 · 金额") {
+                            ForEach(rows, id: \.observation) { row in
+                                Text("\(row.observation) · \(row.payment.isEmpty ? "日期待核" : row.payment) · \(row.amount) 元")
+                                    .font(.caption.monospacedDigit())
+                            }
                         }
                     }
-                } footer: {
-                    Text("按派息观察日逐期登记已收到的派息金额")
                 }
+                if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle("派息登记")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button("保存") { save() }.disabled(period.isEmpty || rows == nil)
                 }
             }
         }
-        .presentationDetents([.large])
-        .alert("保存失败", isPresented: Binding(
-            get: { saveError != nil },
-            set: { if !$0 { saveError = nil } }
-        )) {
-            Button("好的") { saveError = nil }
-        } message: {
-            Text(saveError ?? "")
-        }
-        .task {
-            guard !loaded else { return }
-            loaded = true
-            let stored = Calc.stringArray(position.couponReceived)
-            amounts = dates.indices.map { index in index < stored.count ? stored[index] : "" }
-        }
-    }
-
-    private var dates: [String] {
-        Calc.stringArray(position.couponDates)
-    }
-
-    private func binding(_ index: Int) -> Binding<String> {
-        Binding(
-            get: { index < amounts.count ? amounts[index] : "" },
-            set: { newValue in
-                while amounts.count <= index { amounts.append("") }
-                amounts[index] = newValue
-            }
-        )
     }
 
     private func save() {
-        let values = amounts.map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let data = try? JSONSerialization.data(withJSONObject: values),
-              let json = String(data: data, encoding: .utf8)
-        else {
-            saveError = "派息记录序列化失败"
+        let payment = AppDate.format(paid)
+        guard var records = rows, !period.isEmpty, payment >= period,
+              let value = Double(amount), value.isFinite, value >= 0 else {
+            error = "请核对观察期、到账日期与金额"
             return
         }
-        // 派息日序列 = 已填金额的观察日。与桌面端语义对齐：合约检查、桌面端、
-        // CSV 互通都靠 couponPaymentDates 判定「已派息」，旧版只写 couponReceived
-        // 会导致合约检查把已登记的派息误报为漏记。
-        let paidDates = dates.enumerated().compactMap { index, dateText -> String? in
-            guard index < values.count, !values[index].isEmpty else { return nil }
-            return dateText
-        }
-        guard let paidData = try? JSONSerialization.data(withJSONObject: paidDates),
-              let paidJson = String(data: paidData, encoding: .utf8)
-        else {
-            saveError = "派息记录序列化失败"
-            return
-        }
-        var updated = position
-        updated.couponReceived = json
-        updated.couponPaymentDates = paidJson
+        records.removeAll { $0.observation == period }
+        records.append(.init(observation: period, payment: payment, amount: amount))
+        records.sort { $0.observation < $1.observation }
         do {
+            func encode(_ fields: [String]) throws -> String {
+                String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+            }
+            var updated = position
+            updated.couponObservations = try encode(records.map(\.observation))
+            updated.couponPaymentDates = try encode(records.map(\.payment))
+            updated.couponReceived = try encode(records.map(\.amount))
             _ = try services.savePosition(updated)
-        } catch {
-            saveError = error.localizedDescription
-            return
-        }
-        // 与桌面端一致：登记派息时补一条 dividend 事件
-        if let latest = values.last(where: { !$0.isEmpty }) {
-            _ = services.createEvent(position, type: "dividend",
-                                     date: dates.last ?? AppDate.todayUTCString(),
-                                     description: "派息登记 \(latest)")
-        }
-        dismiss()
+            _ = services.createEvent(position, type: "dividend", date: payment, description: "\(period) 期派息登记 \(amount)")
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }

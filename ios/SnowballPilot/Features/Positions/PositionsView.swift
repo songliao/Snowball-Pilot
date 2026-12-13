@@ -5,6 +5,16 @@ import UniformTypeIdentifiers
 struct PositionsView: View {
     @Environment(AppServices.self) private var services
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @AppStorage("favorite-position-keys") private var favorites = ""
+    private var pinned: Set<String> { Set(favorites.split(separator: ",").map(String.init)) }
+    @State private var search = ""
+    @State private var selection: String?
+    @State private var editing: Position?
+    @State private var pending: [Position] = []
+    @State private var preview = false
+    @State private var duplicateCount = 0
+    @State private var invalidCount = 0
     @State private var statusFilter: StatusFilter = .alive
     @State private var structureFilter: StructureFilter = .all
     @State private var showingNewForm = false
@@ -70,9 +80,12 @@ struct PositionsView: View {
             case .snowball: position.structureType == .snowball
             case .phoenix: position.structureType == .phoenix
             }
-            return statusOK && structureOK
+            let text = [position.productName, position.contractNo, position.broker, position.underlyingCode].joined(separator: " ")
+            return statusOK && structureOK && (search.isEmpty || text.localizedCaseInsensitiveContains(search))
         }
-        return sorted(result)
+        let keys = pinned
+        let ordered = sorted(result)
+        return ordered.filter { keys.contains($0.unionKey) } + ordered.filter { !keys.contains($0.unionKey) }
     }
 
     private func sorted(_ positions: [Position]) -> [Position] {
@@ -109,7 +122,62 @@ struct PositionsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if sizeClass == .regular {
+                GeometryReader { geometry in
+                    if geometry.size.width >= 1050 {
+                        NavigationSplitView {
+                            List {
+                                Section("合约状态") {
+                                    ForEach(StatusFilter.allCases) { filter in
+                                        Button {
+                                            statusFilter = filter
+                                        } label: {
+                                            Label(filter.rawValue, systemImage: filter == statusFilter ? "checkmark.circle.fill" : "circle")
+                                        }
+                                    }
+                                }
+                                Section("产品结构") {
+                                    ForEach(StructureFilter.allCases) { filter in
+                                        Button {
+                                            structureFilter = filter
+                                        } label: {
+                                            Label(filter.rawValue, systemImage: filter == structureFilter ? "checkmark.circle.fill" : "circle")
+                                        }
+                                    }
+                                }
+                            }.navigationTitle("筛选").navigationSplitViewColumnWidth(190)
+                        } content: {
+                            portfolio.navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 490)
+                        } detail: { selectedDetail }
+                        .navigationSplitViewStyle(.balanced)
+                    } else {
+                        NavigationSplitView {
+                            portfolio.navigationSplitViewColumnWidth(min: 310, ideal: 345, max: 450)
+                        } detail: { selectedDetail }
+                        .navigationSplitViewStyle(.balanced)
+                    }
+                }
+            } else {
+                NavigationStack { portfolio }
+            }
+        }
+        .sheet(item: $editing) { p in PositionFormView(editing: p) }
+        .confirmationDialog("导入 \(pending.count) 笔 · 跳过疑似重复 \(duplicateCount) 笔 · 无效 \(invalidCount) 笔", isPresented: $preview, titleVisibility: .visible) {
+            if !pending.isEmpty { Button("确认导入") { commitImport() } }
+            Button("取消", role: .cancel) { pending = [] }
+        }
+    }
+
+    @ViewBuilder private var selectedDetail: some View {
+        if let selected = filtered.first(where: { $0.unionKey == selection }) {
+            NavigationStack { PositionDetailView(position: selected).id(selected.unionKey) }
+        } else {
+            ContentUnavailableView("选择合约查看详情", systemImage: "sidebar.left")
+        }
+    }
+
+    private var portfolio: some View {
             Group {
                 if services.positions.isEmpty {
                     ContentUnavailableView(
@@ -126,13 +194,15 @@ struct PositionsView: View {
                 importResult?.error == nil ? .success : .error
             }
             .navigationTitle("持仓")
+            .searchable(text: $search, prompt: "合约编号、名称、标的或交易对手")
+            .refreshable { await services.refreshAlertPrices() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingNewForm = true
                     } label: {
                         Image(systemName: "plus")
-                    }
+                    }.accessibilityLabel("新增合约").keyboardShortcut("n", modifiers: .command)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -202,11 +272,10 @@ struct PositionsView: View {
             .sheet(item: $exportURL) { url in
                 ShareSheet(items: [url])
             }
-        }
     }
 
     private var listContent: some View {
-        List {
+        List(selection: $selection) {
             Section {
                 Picker("状态", selection: $statusFilter) {
                     ForEach(StatusFilter.allCases) { filter in
@@ -228,9 +297,28 @@ struct PositionsView: View {
             }
 
             Section {
+                if filtered.isEmpty {
+                    Button("没有匹配结果 · 清除筛选") { search = ""; statusFilter = .all; structureFilter = .all }
+                }
                 ForEach(filtered, id: \.unionKey) { position in
-                    NavigationLink(value: position) {
-                        PositionRow(position: position, latestPrice: services.latestPrices[position.underlyingCode])
+                    Group {
+                        if sizeClass == .regular {
+                            row(position).tag(position.unionKey)
+                        } else {
+                            NavigationLink(value: position) { row(position) }
+                        }
+                    }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("编辑") { editing = position }.tint(.blue)
+                    }
+                    .contextMenu {
+                        Button(pinned.contains(position.unionKey) ? "取消置顶" : "置顶") {
+                            var keys = pinned
+                            if !keys.insert(position.unionKey).inserted { keys.remove(position.unionKey) }
+                            favorites = keys.sorted().joined(separator: ",")
+                        }
+                        Button("复制合约") { UIPasteboard.general.string = ContractParser.makeText(position) }
+                        Button("编辑合约") { editing = position }
                     }
                 }
             } footer: {
@@ -238,6 +326,13 @@ struct PositionsView: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    private func row(_ p: Position) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PositionRow(position: p, latestPrice: services.latestPrices[p.underlyingCode])
+            Text((pinned.contains(p.unionKey) ? "已置顶 · " : "") + services.quoteLabel(p.underlyingCode)).font(.caption2).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: - CSV
@@ -260,12 +355,23 @@ struct PositionsView: View {
             return
         }
         let (importedPositions, failed) = CSV.importPositions(from: text)
+        func key(_ p: Position) -> String { p.structureType.rawValue + "|" + p.contractNo.trimmingCharacters(in: .whitespaces).lowercased() }
+        var known = Set(services.positions.map(key))
+        pending = importedPositions.filter { p in p.contractNo.isEmpty || known.insert(key(p)).inserted }
+        duplicateCount = importedPositions.count - pending.count
+        invalidCount = failed
+        preview = true
+    }
+
+    private func commitImport() {
         var imported = 0
-        for position in importedPositions {
+        var failed = invalidCount
+        for position in pending {
             do {
                 _ = try services.savePosition(position)
                 imported += 1
             } catch {
+                failed += 1
                 continue
             }
         }
@@ -313,7 +419,7 @@ struct PositionRow: View {
     }
 
     private var structureColor: Color {
-        position.structureType == .snowball ? .purple : .orange
+        position.structureType == .snowball ? .blue : .purple
     }
 
     private var isSettled: Bool {
@@ -387,10 +493,10 @@ struct PositionRow: View {
     @ViewBuilder
     private var payoffText: some View {
         // 敲入浮亏不展示：已敲入仍是存续合约，盈亏等到期/敲出了结时才有定数
-        if position.status != .active, position.terminationPayoff != 0 {
-            Text("\(position.status == .knockedOut ? "敲出收益" : "了结收益") \(Format.pnlText(position.terminationPayoff))")
+        if position.status == .knockedOut || position.status == .matured, let payoff = position.terminationPayoff {
+            Text("\(position.status == .knockedOut ? "敲出收益" : "了结收益") \(Format.pnlText(payoff))")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(Format.pnlColor(position.terminationPayoff))
+                .foregroundStyle(Format.pnlColor(payoff))
         }
     }
 
@@ -448,7 +554,7 @@ struct PositionRow: View {
         }
         let gap = Self.distancePercent(barrier: barrier, price: price)
         if price <= 0 || barrier <= 0 { return "\(prefix) \(shortDate(date))" }
-        if gap <= 0 { return "\(prefix) \(shortDate(date)) · 已达标" }
+        if gap <= 0 { return "\(prefix) \(shortDate(date)) · 现价达到障碍" }
         return "\(prefix) \(shortDate(date)) · 还差 \(Format.percent(gap, digits: 1))"
     }
 

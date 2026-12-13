@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react'
+import { Button, Segmented } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import { usePositionStore } from '../stores/positionStore'
@@ -69,7 +70,7 @@ function MiniMonthCalendar({
   onSelect: (d: Dayjs) => void
   onNavigate: (m: Dayjs) => void
   eventsByDate: Map<string, CalEvent[]>
-  onEventClick: (positionId: number) => void
+  onEventClick: (event: CalEvent) => void
 }) {
   const today = dayjs()
   const start = value.startOf('month')
@@ -93,7 +94,8 @@ function MiniMonthCalendar({
           .join('、')}
         onClick={(e) => {
           e.stopPropagation()
-          onEventClick(first)
+          if(list.length===1) onEventClick(first)
+          else onSelect(dayjs(dateStr))
         }}
       >
         {list.slice(0, 3).map((e) => (
@@ -158,6 +160,8 @@ export default function EventCalendar() {
   const { positions, fetchAll } = usePositionStore()
   const isDark = useThemeStore((s) => s.mode) === 'dark'
   const navigate = useNavigate()
+  const [mode,setMode] = useState('月历')
+  const [offset,setOffset] = useState(0)
   // 视图状态从 store 读取，避免跳转持仓详情再返回时重置为初始月
   // 选择器只取稳定字符串，Dayjs 在渲染体内转换，避免每次返回新对象导致重复渲染
   const curMonthStr = useCalendarStore((s) => s.curMonth)
@@ -183,7 +187,7 @@ export default function EventCalendar() {
         if (!d) return
         if (dayjs(d).isBefore(dayjs(), 'day')) return
         list.push({
-          key: `${p.id}-ko-${i}`,
+          key: `${p.structure_type}-${p.id}-ko-${i}`,
           date: dayjs(d).format('YYYY-MM-DD'),
           type: 'ko',
           positionId: p.id!,
@@ -200,7 +204,7 @@ export default function EventCalendar() {
         if (!d) return
         if (dayjs(d).isBefore(dayjs(), 'day')) return
         list.push({
-          key: `${p.id}-cp-${i}`,
+          key: `${p.structure_type}-${p.id}-cp-${i}`,
           date: dayjs(d).format('YYYY-MM-DD'),
           type: 'coupon',
           positionId: p.id!,
@@ -258,10 +262,26 @@ export default function EventCalendar() {
         className="page-header"
         style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12, marginBottom: 8 }}
       >
-        <h2 style={{ margin: 0 }}>事件日历</h2>
+        <div className="desk-head"><h2 style={{margin:0}}>事件日历</h2>
+          <Segmented options={['月历','周视图','全部后续']} value={mode} onChange={setMode}/>
+          {mode==='周视图' && <>
+            <Button disabled={!offset} onClick={()=>setOffset(offset-1)}>上一周</Button>
+            <Button onClick={()=>setOffset(0)}>{dayjs().add(offset*7,'day').format('MM-DD')} 起 7 天</Button>
+            <Button onClick={()=>setOffset(offset+1)}>下一周</Button>
+          </>}
+        </div>
       </div>
 
-      {/* 三列：日历 | 当月敲出事件 | 当月派息事件 */}
+      {mode!=='月历' ? <section className="desk risk-panel">
+        {(() => {
+          const list=events.filter(e=>mode!=='周视图'||(e.date>=dayjs().add(offset*7,'day').format('YYYY-MM-DD') && e.date<=dayjs().add(offset*7+6,'day').format('YYYY-MM-DD')))
+            .sort((a,b)=>a.date.localeCompare(b.date))
+          return list.length ? list.map(e=><button className="risk-line" key={e.key} onClick={()=>navigate('/positions/'+e.structureType+'/'+e.positionId,{state:{from:'/events'}})}>
+            <b>{e.date}</b><span>{e.type==='ko'?'敲出观察':'派息观察'}</span>
+            <span>{e.contractNo || e.productName} · {e.underlying}</span><span>›</span>
+          </button>) : <p className="empty-note">暂无观察事件</p>
+        })()}
+      </section> : (
       <div
         style={{
           display: 'grid',
@@ -395,6 +415,7 @@ export default function EventCalendar() {
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }

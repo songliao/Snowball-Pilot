@@ -1,3 +1,4 @@
+import type { PositionData } from '../types/position'
 import dayjs from 'dayjs'
 
 // 核心类型定义统一维护在 src/types/position.ts，此处重新导出以保持向后兼容
@@ -58,7 +59,7 @@ export function calcPnL(
   }
 
   if (status === 'matured') {
-    if (currentPrice && currentPrice > 0 && currentPrice < initial_price) {
+    if (notional && initial_price && currentPrice && currentPrice > 0 && currentPrice < initial_price) {
       const pnl = notional * (currentPrice / initial_price - 1)
       return { pnl, pnlRate: (pnl / notional) * 100, type: '到期亏损' }
     }

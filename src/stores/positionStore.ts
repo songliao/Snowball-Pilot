@@ -12,11 +12,13 @@ interface PositionState {
   create: (data: Omit<PositionData, 'id' | 'created_at' | 'updated_at'>) => Promise<number>
   update: (id: number, data: Partial<PositionData>) => Promise<boolean>
   remove: (id: number, structureType: string) => Promise<boolean>
-  updateStatus: (id: number, status: string, structureType: string, isKi?: boolean, knockInDate?: string, terminationDate?: string, payoff?: number) => Promise<boolean>
+  updateStatus: (id: number, status: string, structureType: string, isKi?: boolean, knockInDate?: string, terminationDate?: string | null, payoff?: number | null) => Promise<boolean>
   fetchEvents: (positionId: number, structureType?: string) => Promise<void>
   addEvent: (data: Omit<EventData, 'id' | 'created_at'>) => Promise<number>
 }
 
+let detailRequest = 0
+let eventRequest = 0
 export const usePositionStore = create<PositionState>((set, get) => ({
   positions: [],
   loading: false,
@@ -34,12 +36,15 @@ export const usePositionStore = create<PositionState>((set, get) => ({
   },
 
   fetchById: async (id: number, structureType?: string) => {
-    set({ loading: true })
+    const request = ++detailRequest
+    set({ loading: true, events: [] })
     try {
       const current = await window.api.positions.getById(id, structureType)
+      if(request!==detailRequest)return
       if (!current) throw new Error(`未找到该持仓 (id=${id})`)
       set({ current, loading: false })
     } catch (e) {
+      if(request!==detailRequest)return
       set({ current: null, loading: false })
       throw e
     }
@@ -70,8 +75,9 @@ export const usePositionStore = create<PositionState>((set, get) => ({
   },
 
   fetchEvents: async (positionId, structureType) => {
+    const request = ++eventRequest
     const events = await window.api.events.getByPositionId(positionId, structureType)
-    set({ events })
+    if(request===eventRequest) set({ events })
   },
 
   addEvent: async (data) => {

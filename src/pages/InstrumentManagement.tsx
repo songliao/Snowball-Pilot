@@ -400,15 +400,15 @@ export default function InstrumentManagement() {
             新增标的
           </Button>
           <Tooltip
-            styles={{ root: tooltipRootStyle, body: tooltipBodyStyle }}
+            styles={{ root: tooltipRootStyle, container: tooltipBodyStyle }}
             title="重新拉取并覆盖全部标的近 2 年的完整历史行情数据（耗时较长，会覆盖已有记录）"
           >
-            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--history"><HistoryOutlined spin={backfilling} /></span>} loading={backfilling} onClick={handleBackfill}>
+            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--history"><HistoryOutlined spin={backfilling} /></span>} loading={backfilling} onClick={() => Modal.confirm({title:"重新获取近两年行情？",content:"同日历史记录将被覆盖，包含手动录入的价格。",okText:"确认覆盖",onOk:handleBackfill})}>
               补足历史数据
             </Button>
           </Tooltip>
           <Tooltip
-            styles={{ root: tooltipRootStyle, body: tooltipBodyStyle }}
+            styles={{ root: tooltipRootStyle, container: tooltipBodyStyle }}
             title="增量补足各标的缺失的至今天的收盘数据，不重建全量历史（仅补充缺口，已有数据不动）"
           >
             <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><ReloadOutlined spin={refreshing} /></span>} loading={refreshing} onClick={handleRefresh}>

@@ -119,7 +119,7 @@ function withDefaults(pos) {
     notes: '', status: 'active', is_ki: false, knock_in_date: '', termination_date: '',
     termination_payoff: 0, knock_out_coupons: '', knock_out_enhance_participation: 0,
     maturity_coupon: 0, coupon_barrier: 0, coupon_dates: '', coupon_rate: 0,
-    coupon_received: '[]', coupon_payment_dates: '[]',
+    coupon_received: '[]', coupon_observations: '[]', coupon_payment_dates: '[]',
     ...pos
   }
 }
@@ -215,7 +215,7 @@ function csvEscape(value) {
 }
 const COMMON_COLS = ['product_name','broker','contract_no','trade_start_date','underlying_code','notional','initial_price','knock_in_barrier','knock_in_strike','margin_ratio','knock_out_dates','knock_out_barriers','knock_in_observation','knock_in_participation','max_loss_pct','rebate_annual_pct','rebate_absolute_back_pct','rebate_absolute_front_pct','accrual_basis','accrual_settle_tplus','abs_fee_pct','annual_fee_pct','income_dividend_pct','notes','status','is_ki','knock_in_date','termination_date','termination_payoff']
 const SNOWBALL_EXTRA = ['knock_out_coupons','knock_out_enhance_participation','maturity_coupon']
-const PHOENIX_EXTRA = ['coupon_barrier','coupon_dates','coupon_rate','coupon_received','coupon_payment_dates']
+const PHOENIX_EXTRA = ['coupon_barrier','coupon_dates','coupon_rate','coupon_received','coupon_observations','coupon_payment_dates']
 const CSV_COLUMNS = ['structure_type', ...COMMON_COLS, ...SNOWBALL_EXTRA, ...PHOENIX_EXTRA]
 const csvPositions = [
   withDefaults({ ...snowball, maturity_coupon: 2.5, knock_out_enhance_participation: 0 }),

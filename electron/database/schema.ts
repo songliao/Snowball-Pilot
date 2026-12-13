@@ -44,6 +44,7 @@ export const PHOENIX_EXTRA = [
   'coupon_dates',
   'coupon_rate',
   'coupon_received',        // 已派息记录（数组，JSON 文本）
+  'coupon_observations',
   'coupon_payment_dates'    // 派息支付日（日期数组，JSON 文本）
 ]
 
@@ -94,7 +95,7 @@ export function colValue(col: string, d: Record<string, unknown>): unknown {
     case 'termination_date':
       return (d.termination_date as string) || ''
     case 'termination_payoff':
-      return Number(d.termination_payoff) || 0
+      return d.termination_payoff == null ? null : Number(d.termination_payoff)
     // 通用
     case 'knock_in_observation':
       return (d.knock_in_observation as string) || 'daily'
@@ -139,6 +140,8 @@ export function colValue(col: string, d: Record<string, unknown>): unknown {
       return Number(d.coupon_rate) || 0
     case 'coupon_received':
       return (d.coupon_received as string) || '[]'
+    case 'coupon_observations':
+      return (d.coupon_observations as string) || '[]'
     case 'coupon_payment_dates':
       return (d.coupon_payment_dates as string) || '[]'
     default:

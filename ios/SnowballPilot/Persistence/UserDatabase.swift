@@ -74,6 +74,10 @@ nonisolated final class UserDatabase: @unchecked Sendable {
         try db.run(Schema.createTableSQL(table: Schema.snowballTable, columns: Schema.columns(for: .snowball)))
         try db.run(Schema.createTableSQL(table: Schema.phoenixTable, columns: Schema.columns(for: .phoenix)))
 
+        if try db.firstRow("SELECT 1 FROM pragma_table_info('phoenix_positions') WHERE name = 'coupon_observations'") == nil {
+            try db.run("ALTER TABLE phoenix_positions ADD COLUMN coupon_observations TEXT DEFAULT '[]'")
+        }
+
         try db.run("""
         CREATE TABLE IF NOT EXISTS price_history (
           id INTEGER PRIMARY KEY AUTOINCREMENT,

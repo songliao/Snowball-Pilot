@@ -42,7 +42,7 @@ struct AlertSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(Array(alert.reasons.enumerated()), id: \.offset) { _, reason in
-                            Text("· \(reason.label)（\(String(format: "%.1f", reason.gap))%）")
+                            Text("· \(reason.label)（\(reason.gap > 0 ? "低于" : reason.gap < 0 ? "高于" : "相等") \(String(format: "%.2f", abs(reason.gap)))%）")
                                 .font(.caption)
                                 .foregroundStyle(reason.tone == .danger ? .red : (reason.tone == .warn ? .orange : .blue))
                         }

@@ -7,7 +7,7 @@ import { SNOWBALL_TABLE, PHOENIX_TABLE, SNOWBALL_COLS, PHOENIX_COLS } from './sc
 let db: SqlJsDatabase | null = null
 let dbPath: string = ''
 let currentUser: string | null = null
-let SQL: any = null
+let SQL: Awaited<ReturnType<typeof initSqlJs>> | null = null
 
 // ——— 多用户数据隔离 ———
 // 每个用户使用独立的数据库文件：snowball-pilot-<username>.db。
@@ -206,6 +206,7 @@ function setupSchema(): void {
 // 打开 / 切换至指定用户的数据库（登录成功后调用）
 export async function openUserDatabase(username: string): Promise<void> {
   await loadSqlEngine()
+  if (!SQL) throw Error("数据库引擎未就绪")
 
   // 关闭当前已打开的库（如有），先落盘避免数据丢失
   if (db) {
@@ -364,6 +365,7 @@ const COL_TYPES: Record<string, string> = {
   coupon_dates: "TEXT DEFAULT ''",
   coupon_rate: 'REAL DEFAULT 0',
   coupon_received: "TEXT DEFAULT '[]'",
+  coupon_observations: "TEXT DEFAULT '[]'",
   coupon_payment_dates: "TEXT DEFAULT '[]'"
 }
 
@@ -496,6 +498,7 @@ function migratePhoenixColumns(): void {
   const phoenixAdd: [string, string][] = [
     ['coupon_rate', 'REAL DEFAULT 0'],
     ['coupon_received', "TEXT DEFAULT '[]'"],
+    ['coupon_observations', "TEXT DEFAULT '[]'"],
     ['coupon_payment_dates', "TEXT DEFAULT '[]'"],
     ['termination_date', "TEXT DEFAULT ''"],
     ['termination_payoff', 'REAL DEFAULT 0']

@@ -41,6 +41,16 @@ struct PositionFormView: View {
     @State private var pasteText = ""
     @State private var parseWarnings: [String]?
     @State private var errorMessage: String?
+    @State private var step = 0
+    @State private var discard = false
+    @State private var confirmDuplicate = false
+    private let steps = ["基本", "条款", "观察", "费用", "核对"]
+    private var isDuplicate: Bool {
+        !position.contractNo.isEmpty && services.positions.contains {
+            $0.unionKey != position.unionKey && $0.structureType == position.structureType &&
+            $0.contractNo.lowercased() == position.contractNo.lowercased()
+        }
+    }
     @State private var saving = false
 
     // 敲出条款逐行编辑：一行 = 观察日 + 障碍（%）+ 票息（%，仅雪球）
@@ -64,31 +74,60 @@ struct PositionFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                pasteImportSection
-                basicSection
-                termsSection
-                knockOutSection
-                if position.structureType == .phoenix {
-                    phoenixSection
+                Section {
+                    Picker("录入步骤", selection: $step) {
+                        ForEach(0..<steps.count, id: \.self) { index in Text(steps[index]).tag(index) }
+                    }.pickerStyle(.segmented)
                 }
-                rebateSection
-                tradeFeeSection
-                notesSection
+                switch step {
+                case 0: pasteImportSection; basicSection
+                case 1: termsSection
+                case 2:
+                    knockOutSection
+                    if position.structureType == .phoenix { phoenixSection }
+                case 3: rebateSection; tradeFeeSection; notesSection
+                default:
+                    Section("合约核对") {
+                        LabeledContent("结构", value: position.structureType.label)
+                        LabeledContent("编号", value: position.contractNo)
+                        LabeledContent("标的", value: position.underlyingCode)
+                        LabeledContent("名义本金", value: Format.moneyFull(position.notional))
+                        LabeledContent("保证金", value: Format.moneyFull(position.notional * position.marginRatio))
+                        LabeledContent("敲入价", value: String(format: "%.2f", position.initialPrice * position.knockInBarrier))
+                        LabeledContent("敲出观察", value: "\(knockOutRows.count) 期")
+                        if position.structureType == .phoenix {
+                            LabeledContent("派息观察", value: "\(couponRows.count) 期")
+                        }
+                    }
+                    if isDuplicate { Text("已有相同结构和编号的合约，请返回基本信息核对。").foregroundStyle(.orange) }
+                }
             }
             .navigationTitle(isNew ? "录入合约" : "编辑合约")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { discard = true }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
                     } else {
-                        Button("保存") { Task { await save() } }
-                            .disabled(position.underlyingCode.isEmpty || position.notional <= 0)
+                        if step < 4 {
+                            Button("下一步") { step += 1 }
+                        } else {
+                        Button("保存") {
+                            if isDuplicate { confirmDuplicate = true } else { Task { await save() } }
+                        }
+                        }
                     }
                 }
+            }
+            .interactiveDismissDisabled()
+            .confirmationDialog("放弃未保存的录入？", isPresented: $discard, titleVisibility: .visible) {
+                Button("放弃修改", role: .destructive) { dismiss() }
+            }
+            .confirmationDialog("该编号已存在，继续保存？", isPresented: $confirmDuplicate, titleVisibility: .visible) {
+                Button("继续保存") { Task { await save() } }
             }
             .sheet(isPresented: $showingPasteSheet) { pasteSheet }
             .alert("部分字段已忽略", isPresented: Binding(
@@ -318,6 +357,7 @@ struct PositionFormView: View {
                                        couponsText: parsed.knockOutCoupons)
         couponRows = dateRows(from: parsed.couponDates)
         showingPasteSheet = false
+        step = 4
         if !parsed.warnings.isEmpty {
             parseWarnings = parsed.warnings
         }
@@ -377,6 +417,29 @@ struct PositionFormView: View {
     }
 
     private func save() async {
+        guard !saving else { return }
+        guard !position.underlyingCode.isEmpty, position.notional > 0, position.initialPrice > 0 else {
+            step = 1
+            errorMessage = "请填写标的、名义本金和期初价格"
+            return
+        }
+        func ordered(_ dates: [Date]) -> Bool {
+            let days = dates.map { AppDate.format($0) }
+            return !days.isEmpty && days == days.sorted() && days.count == Set(days).count
+        }
+        guard ordered(knockOutRows.map(\.date)), knockOutRows.allSatisfy({
+            (Double(FormLists.cleanNumber($0.barrierText)) ?? 0) > 0 &&
+            (position.structureType == .phoenix || Double(FormLists.cleanNumber($0.couponText))?.isFinite == true)
+        }), position.structureType != .phoenix || ordered(couponRows.map(\.date)) else {
+            step = 2
+            errorMessage = "请按日期递增录入观察期，核对障碍与票息，避免重复日期"
+            return
+        }
+        if let editing, editing.structureType == .phoenix, !Calc.stringArray(editing.couponReceived).isEmpty,
+           Calc.stringArray(editing.couponDates) != couponRows.map({ AppDate.format($0.date) }) {
+            errorMessage = "已有派息记录，请先核对历史记录再修改观察期"
+            return
+        }
         position.knockOutDates = FormLists.stringsJSON(knockOutRows.map { AppDate.format($0.date) })
         position.knockOutBarriers = FormLists.numbersJSON(knockOutRows.map {
             Double(FormLists.cleanNumber($0.barrierText)) ?? 0

@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
-  Card, Tag, Button, Space, message, Row, Col, Popconfirm, Modal, DatePicker, InputNumber, Spin, Result
+  Tabs, Select, Card, Tag, Button, Space, message, Row, Col, Popconfirm, Modal, DatePicker, InputNumber, Spin, Result
 } from 'antd'
 import {
   ArrowLeftOutlined, EditOutlined, SyncOutlined,
@@ -16,6 +16,8 @@ import { computeKnockOutProfit, type PositionData } from '../utils/calc'
 import { makeContractText } from '../utils/contractParser'
 import { formatDate, STATUS_MAP } from '../utils/format'
 import PositionForm from './PositionForm'
+import { ledger, encodeLedger, distance } from '../utils/portfolio'
+import ObservationPlan from '../components/ObservationPlan'
 import PositionDiagram from '../components/PositionDiagram'
 
 function parseJsonArray<T>(s: string | null | undefined): T[] {
@@ -51,17 +53,18 @@ export default function PositionDetail() {
   const { id, type } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { current, fetchById, updateStatus, update } = usePositionStore()
-  const { latestPrices, prices, fetchLatestPrice, fetchRemotePrice, fetchPriceHistory } = useMarketStore()
+  const { current, fetchById, updateStatus, update, events, fetchEvents, addEvent } = usePositionStore()
+  const { quoteInfo, failed, latestPrices, prices, fetchLatestPrice, fetchRemotePrice, fetchPriceHistory } = useMarketStore()
   const [kiModalOpen, setKiModalOpen] = useState(false)
   const [kiDate, setKiDate] = useState<dayjs.Dayjs | null>(dayjs())
-  const [flipped, setFlipped] = useState(false)
+  const [panel,setPanel] = useState('plan')
   const [endModalOpen, setEndModalOpen] = useState(false)
   const [endAction, setEndAction] = useState<'knocked_out' | 'matured'>('knocked_out')
   const [endDate, setEndDate] = useState<dayjs.Dayjs | null>(dayjs())
   const [endPayoff, setEndPayoff] = useState<number | null>(null)
   const [couponModalOpen, setCouponModalOpen] = useState(false)
   const [couponDate, setCouponDate] = useState<dayjs.Dayjs | null>(dayjs())
+  const [period, setPeriod] = useState<string>()
   const [couponAmount, setCouponAmount] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -76,12 +79,13 @@ export default function PositionDetail() {
         setLoading(false)
         setError(e instanceof Error ? e.message : String(e))
       })
-  }, [id])
+  }, [id, type])
 
   useEffect(() => {
     if (current?.underlying_code) {
       fetchLatestPrice(current.underlying_code)
       fetchPriceHistory(current.underlying_code)
+      if(current.id) fetchEvents(current.id,current.structure_type)
     }
   }, [current])
 
@@ -115,7 +119,7 @@ export default function PositionDetail() {
     )
   }
 
-  const pos = current
+  const pos = { ...current, underlying_code: current.underlying_code || "", structure_type: current.structure_type || "snowball", status: current.status || "active" }
   const today = dayjs().startOf('day')
   const currentPrice = latestPrices[pos.underlying_code]
   const disabledDate = (d: dayjs.Dayjs) => d.isAfter(today, 'day') || !tradingDays.has(d.format('YYYY-MM-DD'))
@@ -129,9 +133,9 @@ export default function PositionDetail() {
   })()
   const up = changePct != null ? changePct >= 0 : true
   const color = up ? '#ef4444' : '#22c55e'
-  const koDates = pos.knock_out_dates ? (JSON.parse(pos.knock_out_dates) as string[]) : []
-  const koBarriers = pos.knock_out_barriers ? (JSON.parse(pos.knock_out_barriers) as number[]) : []
-  const koCoupons = pos.knock_out_coupons ? (JSON.parse(pos.knock_out_coupons) as number[]) : []
+  const koDates = parseJsonArray<string>(pos.knock_out_dates)
+  const koBarriers = parseJsonArray<number>(pos.knock_out_barriers)
+  const koCoupons = parseJsonArray<number>(pos.knock_out_coupons)
   // 今天及之后（含今天）最近的敲出观察日，及其对应障碍价与票息；过去的观察日不计入
   let nearestKoIdx = -1
   let nearestKoDiff = Infinity
@@ -167,23 +171,23 @@ export default function PositionDetail() {
       ? computeKnockOutProfit({
           notional: pos.notional,
           couponPct: nearestKoCoupon ?? 0,
-          tradeStartDate: pos.trade_start_date,
+          tradeStartDate: pos.trade_start_date || "",
           koObservationDate: dayjs(nearestKoDate).format('YYYY-MM-DD'),
-          accrualBasis: pos.accrual_basis,
-          accrualSettleTplus: pos.accrual_settle_tplus,
-          rebateAnnualPct: pos.rebate_annual_pct,
-          rebateAbsFrontPct: pos.rebate_absolute_front_pct,
-          rebateAbsBackPct: pos.rebate_absolute_back_pct,
-          absFeePct: pos.abs_fee_pct,
-          annualFeePct: pos.annual_fee_pct,
-          incomeDividendPct: pos.income_dividend_pct
+          accrualBasis: pos.accrual_basis === "one" ? "one" : "both",
+          accrualSettleTplus: pos.accrual_settle_tplus ?? 0,
+          rebateAnnualPct: pos.rebate_annual_pct ?? 0,
+          rebateAbsFrontPct: pos.rebate_absolute_front_pct ?? 0,
+          rebateAbsBackPct: pos.rebate_absolute_back_pct ?? 0,
+          absFeePct: pos.abs_fee_pct ?? 0,
+          annualFeePct: pos.annual_fee_pct ?? 0,
+          incomeDividendPct: pos.income_dividend_pct ?? 0
         })
       : null
   const statusInfo = STATUS_MAP[pos.status] || { label: pos.status, color: 'default' }
 
   // 凤凰：最近派息观察日，及其对应障碍价与派息率
   const isPhoenix = pos.structure_type === 'phoenix'
-  const couponDates = pos.coupon_dates ? (JSON.parse(pos.coupon_dates) as string[]) : []
+  const couponDates = parseJsonArray<string>(pos.coupon_dates)
   let nearestCpnIdx = -1
   let nearestCpnDiff = Infinity
   couponDates.forEach((d, i) => {
@@ -240,11 +244,6 @@ export default function PositionDetail() {
   const metricColProps = isPhoenix
     ? { xs: 24, sm: 12, md: 8, lg: 6 }
     : { xs: 24, sm: 12, lg: 8 }
-  // 图示卡片列宽：雪球(8列小卡)三张=24列满宽；凤凰(6列小卡)三张=18列
-  const diagramColProps = isPhoenix
-    ? { xs: 24, sm: 24, md: 18, lg: 18 }
-    : { xs: 24, sm: 24, md: 24, lg: 24 }
-
   const handleStatusChange = async (status: string, kiDateStr?: string) => {
     await updateStatus(
       pos.id!,
@@ -257,14 +256,20 @@ export default function PositionDetail() {
     fetchById(pos.id!, pos.structure_type)
   }
 
+  async function record(event_type:string,event_date:string,description:string) {
+    try { await addEvent({position_id:pos.id!,structure_type:pos.structure_type,event_type,event_date,description}) }
+    catch { message.warning('合约已保存，事件日志写入失败') }
+  }
   const handleKiConfirm = async () => {
-    setKiModalOpen(false)
     const dateStr = kiDate ? kiDate.format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD')
     await handleStatusChange('knocked_in', dateStr)
+    await record("knock_in",dateStr,"敲入登记")
+    setKiModalOpen(false)
   }
 
   const handleRevokeKnockIn = async () => {
     await updateStatus(pos.id!, 'active', pos.structure_type, false)
+    await record('note',today.format('YYYY-MM-DD'),'撤销敲入')
     message.success('已撤回敲入状态')
     fetchById(pos.id!, pos.structure_type)
   }
@@ -273,12 +278,12 @@ export default function PositionDetail() {
     // 撤销了结：恢复为敲入前（或存续）状态，保留敲入状态与敲入日期，仅清除了结日期/收益
     const prevStatus = pos.is_ki ? 'knocked_in' : 'active'
     await updateStatus(pos.id!, prevStatus, pos.structure_type, undefined, undefined, null, null)
+    await record('note',today.format('YYYY-MM-DD'),'撤销了结')
     message.success('已撤销了结')
     fetchById(pos.id!, pos.structure_type)
   }
 
   const handleEndConfirm = async () => {
-    setEndModalOpen(false)
     const dateStr = endDate ? endDate.format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD')
     await updateStatus(
       pos.id!,
@@ -287,36 +292,26 @@ export default function PositionDetail() {
       undefined,
       undefined,
       dateStr,
-      endPayoff ?? 0
+      endPayoff
     )
+    await record(endAction==="matured"?"maturity":"knock_out",dateStr,(endAction==="matured"?"到期":"敲出")+"了结 · "+(endPayoff==null?"待结算":endPayoff+" 元"))
+    setEndModalOpen(false)
     message.success('状态已更新')
     fetchById(pos.id!, pos.structure_type)
   }
 
+  const receipts = ledger(pos)
   const handleCouponConfirm = async () => {
-    if (!pos) return
+    const payment = couponDate?.format('YYYY-MM-DD')
+    if (!receipts || !period || !payment || payment < period || couponAmount == null || couponAmount < 0)
+      return message.warning('请核对观察期、实际到账日期及金额')
+    const rows = receipts.filter(r => r.observation !== period)
+    rows.push({ observation: period, payment, amount: couponAmount.toFixed(2) })
+    await update(pos.id!, { structure_type: pos.structure_type, ...encodeLedger(rows) })
+    await record('dividend', payment, period + ' 期派息 ' + couponAmount.toFixed(2) + ' 元')
     setCouponModalOpen(false)
-    const dateStr = couponDate ? couponDate.format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD')
-    const amount = Number(couponAmount ?? 0)
-    const amountStr = amount.toFixed(2)
-    // 派息支付日 与 已派息金额 按索引一一对应
-    const pairs = parseJsonArray<string>(pos.coupon_payment_dates).map((d, i) => ({
-      d,
-      a: parseJsonArray<string>(pos.coupon_received)[i] ?? '0.00'
-    }))
-    const idx = pairs.findIndex((p) => p.d === dateStr)
-    if (idx >= 0) pairs[idx].a = amountStr // 同日重记：更新对应金额
-    else pairs.push({ d: dateStr, a: amountStr })
-    pairs.sort((x, y) => x.d.localeCompare(y.d))
-    await update(pos.id!, {
-      structure_type: pos.structure_type,
-      coupon_payment_dates: JSON.stringify(pairs.map((p) => p.d)),
-      coupon_received: JSON.stringify(pairs.map((p) => p.a))
-    })
     message.success('已记录派息')
-    setCouponDate(dayjs())
-    setCouponAmount(null)
-    fetchById(pos.id!, pos.structure_type)
+    await fetchById(pos.id!, pos.structure_type)
   }
 
   const handleFetchPrice = async () => {
@@ -340,7 +335,7 @@ export default function PositionDetail() {
             style={{ width: 32, height: 32, padding: 0, borderRadius: 6 }}
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 18, fontWeight: 600 }}>{pos.product_name}</span>
+            <span style={{ fontSize: 18, fontWeight: 600 }}>{pos.contract_no} · {pos.product_name || pos.underlying_code}</span>
             <Tag className={`status-tag status-tag--${pos.status}`}>{statusInfo.label}</Tag>
             <Tag className={`structure-tag structure-tag--${pos.structure_type || 'snowball'}`}>
               {pos.structure_type === 'phoenix' ? '凤凰' : '雪球'}
@@ -352,16 +347,16 @@ export default function PositionDetail() {
             )}
           </div>
         </Space>
-        <Space>
+        <Space wrap>
           <Button
             className="action-btn"
-            icon={<span className="nav-icon-circle nav-icon-circle--diagram">{flipped ? <ProfileOutlined /> : <BarChartOutlined />}</span>}
-            onClick={() => setFlipped((v) => !v)}
+            icon={<span className="nav-icon-circle nav-icon-circle--diagram">{panel==='graph' ? <ProfileOutlined /> : <BarChartOutlined />}</span>}
+            onClick={() => {setPanel(panel==='graph'?'terms':'graph');requestAnimationFrame(()=>document.getElementById('detail-tabs')?.scrollIntoView({block:'start'}))}}
           >
-            {flipped ? '合约详情' : '点位图示'}
+            {panel==='graph' ? '合约详情' : '点位图示'}
           </Button>
           {/* 敲入 / 已敲入：互斥，共用同一个位置槽，保证后续按钮位置固定 */}
-          {(pos.status === 'active' || pos.status === 'knocked_out' || pos.status === 'matured') && !pos.is_ki && (
+          {pos.status === 'active' && !pos.is_ki && (
             <Button
               className="action-btn"
               icon={<span className="nav-icon-circle nav-icon-circle--ki"><WarningOutlined /></span>}
@@ -390,7 +385,7 @@ export default function PositionDetail() {
             <Button
               className="action-btn"
               icon={<span className="nav-icon-circle nav-icon-circle--coupon"><GiftOutlined /></span>}
-              onClick={() => { setCouponDate(dayjs()); setCouponAmount(null); setCouponModalOpen(true) }}
+              onClick={() => { setPeriod(undefined); setCouponDate(dayjs()); setCouponAmount(null); setCouponModalOpen(true) }}
             >
               记录派息
             </Button>
@@ -448,9 +443,11 @@ export default function PositionDetail() {
         </Space>
       </div>
 
+      <p className="subtle">{pos.broker} · 名义本金 {pos.notional?.toLocaleString()} 元 · 起息 {pos.trade_start_date}</p>
       {/* Metrics */}
       {(pos.status !== 'knocked_out' && pos.status !== 'matured') && (
       <>
+      <p className="subtle">{failed[pos.underlying_code || ""]?"更新失败 · ":""}{quoteInfo[pos.underlying_code || ""] || "暂无行情"} · 障碍位置仅供参考，登记前请核对观察结果。</p>
       {/* 行情：单独一行，按钮样式 */}
       <Row style={{ marginBottom: 16, maxWidth: 1480, marginRight: 'auto' }}>
         <Col>
@@ -512,7 +509,7 @@ export default function PositionDetail() {
               </div>
               <div>
                 <div style={{ fontSize: 12, opacity: 0.5, marginBottom: 2 }}>
-                  {koGapPct == null ? '点位差距' : koGapPct < 0 ? '当前超出敲出障碍价格' : '当前低于敲出障碍价格'}
+                  相对障碍位置
                 </div>
                 <div
                   style={{
@@ -521,7 +518,7 @@ export default function PositionDetail() {
                     color: koGapPct == null ? undefined : koGapPct < 0 ? '#22c55e' : '#ef4444',
                   }}
                 >
-                  {koGapPct != null ? `${Math.abs(koGapPct).toFixed(2)}%` : '—'}
+                  {distance(currentPrice,nearestKoBarrierPrice ?? undefined,false)}
                 </div>
               </div>
             </div>
@@ -556,7 +553,7 @@ export default function PositionDetail() {
               </div>
               <div>
                 <div style={{ fontSize: 12, opacity: 0.5, marginBottom: 2 }}>
-                  {cpnGapPct == null ? '点位差距' : cpnGapPct < 0 ? '当前高于派息障碍价格' : '当前低于派息障碍价格'}
+                  相对障碍位置
                 </div>
                 <div
                   style={{
@@ -565,7 +562,7 @@ export default function PositionDetail() {
                     color: cpnGapPct == null ? undefined : cpnGapPct < 0 ? '#22c55e' : '#ef4444',
                   }}
                 >
-                  {cpnGapPct != null ? `${Math.abs(cpnGapPct).toFixed(2)}%` : '—'}
+                  {distance(currentPrice,couponBarrierPrice ?? undefined,false)}
                 </div>
               </div>
             </div>
@@ -680,7 +677,7 @@ export default function PositionDetail() {
               </div>
               <div>
                 <div style={{ fontSize: 12, opacity: 0.5, marginBottom: 2 }}>
-                  {kiGapPct == null ? '距离敲入' : kiGapPct < 0 ? '当前高于敲入障碍价格' : '当前低于敲入障碍价格'}
+                  相对障碍位置
                 </div>
                 <div
                   style={{
@@ -689,7 +686,7 @@ export default function PositionDetail() {
                     color: kiGapPct == null ? undefined : kiGapPct < 0 ? '#22c55e' : '#ef4444',
                   }}
                 >
-                  {kiGapPct != null ? `${Math.abs(kiGapPct).toFixed(2)}%` : '—'}
+                  {distance(currentPrice,kiBarrierPrice ?? undefined,true)}
                 </div>
               </div>
             </div>
@@ -724,31 +721,32 @@ export default function PositionDetail() {
         </Card>
       )}
 
-      {/* 结构信息（与录入版式一致，只读） */}
-      <Row gutter={[16, 16]} style={{ maxWidth: 1480, marginRight: 'auto', marginBottom: 24 }}>
-        <Col {...diagramColProps}>
-          <div className={`flip-card${flipped ? ' flipped' : ''}`}>
-            <div className="flip-card-inner">
-              <div className="flip-front">
-                <PositionForm readOnly bare />
-              </div>
-              <div className="flip-back">
-                <PositionDiagram pos={pos} currentPrice={currentPrice} priceHistory={priceSeries} />
-              </div>
-            </div>
-          </div>
-        </Col>
-      </Row>
+      <div id="detail-tabs" style={{scrollMarginTop:50}}>
+        <Tabs activeKey={panel} onChange={setPanel} items={[
+          {key:'plan',label:'观察计划',children:<ObservationPlan position={pos}/>},
+          {key:'graph',label:'点位图示',children:<PositionDiagram pos={pos} currentPrice={currentPrice} priceHistory={priceSeries}/>},
+          {key:'cash',label:'收益与费用',children:<section className="desk risk-panel">
+            <p>已收派息　{receipts ? receipts.reduce((sum,row)=>sum+Number(row.amount),0).toFixed(2)+' 元':'历史记录待核对'}</p>
+            <p>了结净收益　{pos.termination_payoff==null?'待结算':pos.termination_payoff+' 元'}</p>
+            <p>绝对费用 {((pos.abs_fee_pct||0)*100).toFixed(2)}%　年化费用 {((pos.annual_fee_pct||0)*100).toFixed(2)}%　收益分红 {((pos.income_dividend_pct||0)*100).toFixed(2)}%</p>
+          </section>},
+          {key:'events',label:'事件记录',children:<section className="desk risk-panel">
+            {!events.length && '暂无操作记录'}
+            {events.map(e=><p key={e.id}>{e.event_date}　{e.description||e.event_type}</p>)}
+          </section>},
+          {key:'terms',label:'完整条款',children:<PositionForm readOnly bare/>}
+        ]}/>
+      </div>
 
       <Modal
-        title="标记为已敲入"
+        title={(pos.contract_no||pos.product_name)+" · 存续 → 已敲入"}
         open={kiModalOpen}
         onCancel={() => setKiModalOpen(false)}
         destroyOnClose
         footer={
           <Space>
             <Button className="toolbar-btn" icon={<span className="nav-icon-circle"><RollbackOutlined /></span>} onClick={() => setKiModalOpen(false)}>取消</Button>
-            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={handleKiConfirm}>确认</Button>
+            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={() => handleKiConfirm().catch(() => message.error("登记失败，请重试"))}>确认</Button>
           </Space>
         }
       >
@@ -770,11 +768,12 @@ export default function PositionDetail() {
         footer={
           <Space>
             <Button className="toolbar-btn" icon={<span className="nav-icon-circle"><RollbackOutlined /></span>} onClick={() => setEndModalOpen(false)}>取消</Button>
-            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={handleEndConfirm}>确认</Button>
+            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={() => handleEndConfirm().catch(() => message.error("了结失败，请重试"))}>确认</Button>
           </Space>
         }
       >
-        <div style={{ marginBottom: 8, opacity: 0.6 }}>请选择了结日期：</div>
+        <p>{pos.contract_no} · {statusInfo.label} → {endAction==='matured'?'已到期':'已敲出'} · {endPayoff==null?'待结算':endPayoff+' 元'}</p>
+        <div>请选择了结日期</div>
         <DatePicker
           value={endDate}
           onChange={(d) => setEndDate(d)}
@@ -782,16 +781,15 @@ export default function PositionDetail() {
           allowClear={false}
           disabledDate={disabledDate}
         />
-        <div style={{ marginBottom: 8, opacity: 0.6 }}>收益结算（绝对金额）：</div>
+        <div style={{ marginBottom: 8, opacity: 0.6 }}>实际净收益（亏损填负数，待结算留空）：</div>
         <InputNumber
           value={endPayoff}
           onChange={(v) => setEndPayoff(v)}
           style={{ width: '100%' }}
-          min={0}
           precision={2}
           step={1000}
           formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-          parser={(val) => (val ? Number(val.replace(/,/g, '')) : 0) as any}
+          parser={(val) => val?.replace(/,/g, "") as any}
           addonAfter="元"
         />
       </Modal>
@@ -804,17 +802,28 @@ export default function PositionDetail() {
         footer={
           <Space>
             <Button className="toolbar-btn" icon={<span className="nav-icon-circle"><RollbackOutlined /></span>} onClick={() => setCouponModalOpen(false)}>取消</Button>
-            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={handleCouponConfirm}>保存</Button>
+            <Button className="toolbar-btn" icon={<span className="nav-icon-circle nav-icon-circle--refresh"><CheckOutlined /></span>} onClick={() => handleCouponConfirm().catch(() => message.error("派息保存失败，请重试"))}>保存</Button>
           </Space>
         }
       >
-        <div style={{ marginBottom: 8, opacity: 0.6 }}>派息支付日：</div>
+        {!receipts && <p role="alert">旧记录无法与观察期可靠配对，已保留原数据。请先核对导出记录。</p>}
+        <Select style={{width:'100%', marginBottom:16}} placeholder="选择派息观察期" value={period}
+          disabled={!receipts} options={parseJsonArray<string>(pos.coupon_dates).filter(d => d <= dayjs().format('YYYY-MM-DD')).map(value => {
+            const row = receipts?.find(r => r.observation === value)
+            return { value, label: value + (row ? ' · 修改已收 ' + row.amount + ' 元' : ' · 未登记') }
+          })} onChange={value => {
+            const row = receipts?.find(r => r.observation === value)
+            setPeriod(value)
+            setCouponAmount(row ? Number(row.amount) : null)
+            setCouponDate(row?.payment ? dayjs(row.payment) : dayjs())
+          }}/>
+        <div>实际到账日</div>
         <DatePicker
           value={couponDate}
-          onChange={(d) => setCouponDate(d)}
+          onChange={setCouponDate}
           style={{ width: '100%' }}
           allowClear={false}
-          disabledDate={disabledDate}
+          disabledDate={d => d.isAfter(dayjs(), 'day') || (!!period && d.isBefore(period, 'day'))}
         />
         <div style={{ marginBottom: 8, opacity: 0.6, marginTop: 16 }}>派息金额（元）：</div>
         <InputNumber
@@ -825,7 +834,7 @@ export default function PositionDetail() {
           precision={2}
           step={100}
           formatter={(val) => `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-          parser={(val) => (val ? Number(val.replace(/,/g, '')) : 0) as any}
+          parser={(val) => val?.replace(/,/g, "") as any}
           addonAfter="元"
           placeholder="实际派发金额"
         />

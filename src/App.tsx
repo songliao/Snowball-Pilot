@@ -98,7 +98,7 @@ export default function App() {
       theme={{
         algorithm: isDark ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
         token: {
-          colorPrimary: isDark ? '#e4e4e7' : '#3f3f46',
+          colorPrimary: isDark ? '#78a9ff' : '#2563eb',
           colorSuccess: '#52c41a',
           colorWarning: '#faad14',
           colorError: '#ff4d4f',
@@ -107,7 +107,7 @@ export default function App() {
           // 避免 colorPrimary（近黑）被回退用于聚焦环而显示黑框
           controlOutlineWidth: 2,
           borderRadius: 8,
-          fontSize: 13,
+          fontSize: 14,
           fontFamily: `-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif`,
           ...(isDark
             ? {
@@ -144,7 +144,7 @@ export default function App() {
           },
           Table: {
             borderRadiusLG: 10,
-            fontSize: 13,
+            fontSize: 14,
             ...(isDark
               ? { headerBg: 'rgba(255,255,255,0.03)', rowHoverBg: 'rgba(255,255,255,0.035)' }
               : { headerBg: 'rgba(0,0,0,0.015)', rowHoverBg: 'rgba(0,0,0,0.018)' })
@@ -167,7 +167,7 @@ export default function App() {
             itemBorderRadius: 7,
             itemMarginInline: 8,
             itemHeight: 36,
-            fontSize: 13,
+            fontSize: 14,
             ...(isDark
               ? { itemSelectedBg: 'rgba(255,255,255,0.08)', itemSelectedColor: 'rgba(244,244,245,0.85)', itemHoverBg: 'rgba(255,255,255,0.04)' }
               : { itemSelectedBg: 'rgba(0,0,0,0.05)', itemSelectedColor: 'rgba(30,30,34,0.8)', itemHoverBg: 'rgba(0,0,0,0.03)' })
@@ -196,7 +196,6 @@ export default function App() {
             borderRadius: 8,
             activeBorderColor: isDark ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.15)',
             hoverBorderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)',
-            activeShadow: 'none'
           },
           DatePicker: {
             borderRadius: 6,

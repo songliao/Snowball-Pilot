@@ -9,6 +9,11 @@ final class AppServices {
     let market = MarketDataClient()
 
     private(set) var positions: [Position] = []
+    private(set) var quoteInfo: [String:String] = [:]
+    private(set) var failedCodes = Set<String>()
+    func quoteLabel(_ code: String) -> String {
+        (failedCodes.contains(code) ? "更新失败 · " : "") + (quoteInfo[code] ?? "暂无行情")
+    }
     private(set) var latestPrices: [String: Double] = [:]      // 标的最新价（快照或实时）
     private(set) var watchlist: [String] = []                  // 自选指数
     private(set) var indexQuotes: [String: IndexQuote] = [:]   // 自选指数实时行情
@@ -80,6 +85,8 @@ final class AppServices {
         userDatabase.close()
         positions = []
         latestPrices = [:]
+        quoteInfo = [:]
+        failedCodes = []
         watchlist = []
         indexQuotes = [:]
         latestDataDate = nil
@@ -148,7 +155,9 @@ final class AppServices {
             latestDataDate = result.latest
             var snapshot = latestPrices
             for summary in result.summaries where summary.latestPrice > 0 {
+                if quoteInfo[summary.code]?.hasPrefix("获取") == true { continue }
                 snapshot[summary.code] = summary.latestPrice
+                quoteInfo[summary.code] = "缓存 " + summary.date
             }
             latestPrices = snapshot
         }
@@ -165,9 +174,12 @@ final class AppServices {
         let unique = Array(Set(codes)).sorted()
         guard !unique.isEmpty else { return }
         let results = await market.fetchPrices(codes: unique)
+        failedCodes.formUnion(unique)
         var updated = latestPrices
         for (code, result) in results where result.price > 0 {
             updated[code] = result.price
+            failedCodes.remove(code)
+            quoteInfo[code] = "获取于 " + Date().formatted(date: .abbreviated, time: .standard)
         }
         latestPrices = updated
     }
@@ -184,7 +196,9 @@ final class AppServices {
     func fetchAndStorePrice(for position: Position) async -> Double? {
         guard let repo = userDatabase.prices,
               let result = await market.fetchPrice(code: position.underlyingCode)
-        else { return nil }
+        else { failedCodes.insert(position.underlyingCode); return nil }
+        failedCodes.remove(position.underlyingCode)
+        quoteInfo[position.underlyingCode] = "获取于 " + Date().formatted(date: .abbreviated, time: .standard)
         let point = PricePoint(id: 0, underlyingCode: position.underlyingCode,
                                price: result.price, date: AppDate.todayUTCString(), source: "auto",
                                open: nil, high: nil, low: nil, volume: nil)
@@ -273,10 +287,10 @@ final class AppServices {
         let isSettled = { (p: Position) in p.status == .knockedOut || p.status == .matured }
         let snowballSettled = positions
             .filter { $0.structureType == .snowball && isSettled($0) }
-            .reduce(0) { $0 + $1.terminationPayoff }
+            .reduce(0) { $0 + ($1.terminationPayoff ?? 0) }
         let phoenixSettled = positions
             .filter { $0.structureType == .phoenix && isSettled($0) }
-            .reduce(0) { $0 + $1.terminationPayoff }
+            .reduce(0) { $0 + ($1.terminationPayoff ?? 0) }
         let phoenixCoupons = positions
             .filter { $0.structureType == .phoenix }
             .reduce(0) { $0 + Calc.numberArray($1.couponReceived).reduce(0, +) }

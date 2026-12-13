@@ -55,23 +55,38 @@ enum Calc {
         return tradeStartDate.isEmpty ? dates : dates.filter { $0 >= tradeStartDate }
     }
 
-    /// 已派息观察日集合。兼容两种记录形态：
-    /// a) 桌面端 / 新版 iOS 派息登记：`couponPaymentDates` 直接记录派息日，以其为准；
-    /// b) 旧版 iOS 派息登记只写 `couponReceived`（按观察日索引、空串占位、不写
-    ///    couponPaymentDates）——此时按索引还原已派息的观察日，否则老数据会被
-    ///    合约检查全部误报为「漏记派息」。
-    /// 两者并存时以 couponPaymentDates 为准（桌面端的 couponReceived 与派息日
-    /// 按序配对，长度不等于观察日数，不能按观察日索引解读）。
+    struct Receipt {
+        var observation: String
+        var payment: String
+        var amount: String
+    }
+
+    // 稀疏数组按观察期还原。无法确认期次的旧记录保持只读。
+    static func ledger(_ p: Position) -> [Receipt]? {
+        for raw in [p.couponDates, p.couponPaymentDates, p.couponReceived, p.couponObservations ?? "[]"]
+        where !raw.isEmpty && !(parseJSONField(raw) is [Any]) { return nil }
+        let dates = stringArray(p.couponDates)
+        let payments = stringArray(p.couponPaymentDates)
+        let periods = stringArray(p.couponObservations)
+        let amounts = stringArray(p.couponReceived).map { $0.trimmingCharacters(in: .whitespaces) }
+        let indexed = zip(dates, amounts).compactMap { $0.1.isEmpty ? nil : $0.0 }
+        let sparse = periods.isEmpty && amounts.count == dates.count && (payments.isEmpty || payments == indexed)
+        let keys = periods.isEmpty ? (sparse ? indexed : payments) : periods
+        let paid = sparse ? amounts.filter { !$0.isEmpty } : amounts
+        guard Set(keys).count == keys.count, keys.count == paid.count,
+              sparse || payments.count == keys.count else { return nil }
+        var rows: [Receipt] = []
+        for (index, day) in keys.enumerated() {
+            let payment = payments.isEmpty ? "" : payments[index]
+            guard dates.contains(day), let value = Double(paid[index]), value.isFinite, value >= 0,
+                  payment.isEmpty || payment >= day else { return nil }
+            rows.append(Receipt(observation: day, payment: payment, amount: paid[index]))
+        }
+        return rows
+    }
+
     static func recordedCouponDates(_ position: Position) -> Set<String> {
-        let paidDates = Set(stringArray(position.couponPaymentDates))
-        guard paidDates.isEmpty else { return paidDates }
-        let dates = stringArray(position.couponDates)
-        let received = stringArray(position.couponReceived)
-        // iOS 旧登记形态：金额数组与观察日序列等长（未派息期为空串占位）
-        guard !dates.isEmpty, received.count == dates.count else { return [] }
-        return Set(dates.enumerated().compactMap { index, dateText in
-            received[index].trimmingCharacters(in: .whitespaces).isEmpty ? nil : dateText
-        })
+        Set(ledger(position)?.map(\.observation) ?? [])
     }
 
     // MARK: - 基础计算

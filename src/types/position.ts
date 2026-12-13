@@ -30,7 +30,7 @@ export interface PositionData {
   max_loss_pct?: number // 最大亏损（小数，0.25=25%）
   // 终止条款
   termination_date?: string // 了结（终止）日期
-  termination_payoff?: number // 了结收益（绝对金额）
+  termination_payoff?: number | null // 了结收益（绝对金额）
   // 返息信息
   rebate_annual_pct?: number // 年化后端返息（小数）
   rebate_absolute_back_pct?: number // 绝对后端返息（小数）
@@ -46,6 +46,7 @@ export interface PositionData {
   coupon_barrier?: number // 派息障碍比例（小数，0.8=80%）
   coupon_dates?: string // 派息观察日（日期序列）
   coupon_rate?: number // 派息率（小数）
+  coupon_observations?: string
   coupon_received?: string // 已派息记录（JSON 数组）
   coupon_payment_dates?: string // 派息支付日（JSON 日期数组）
   // 通用

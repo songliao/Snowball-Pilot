@@ -33,7 +33,7 @@ nonisolated struct Position: Identifiable, Equatable, Hashable, Codable {
     // 了结
     var status: PositionStatus
     var terminationDate: String      // 了结日期
-    var terminationPayoff: Double    // 了结收益（绝对金额）
+    var terminationPayoff: Double?    // 了结收益（绝对金额）
 
     // 返息 / 计息 / 费用
     var rebateAnnualPct: Double
@@ -56,6 +56,7 @@ nonisolated struct Position: Identifiable, Equatable, Hashable, Codable {
     var couponBarrier: Double        // 派息障碍比例（小数）
     var couponDates: String          // 派息观察日序列
     var couponRate: Double           // 派息率（小数）
+    var couponObservations: String? = "[]"
     var couponReceived: String       // 已派息记录（JSON 数组文本）
     var couponPaymentDates: String   // 派息支付日（JSON 日期数组文本）
 
@@ -88,7 +89,7 @@ nonisolated struct Position: Identifiable, Equatable, Hashable, Codable {
         self.maxLossPct = 0
         self.status = .active
         self.terminationDate = ""
-        self.terminationPayoff = 0
+        self.terminationPayoff = nil
         self.rebateAnnualPct = 0
         self.rebateAbsoluteBackPct = 0
         self.rebateAbsoluteFrontPct = 0
