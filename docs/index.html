@@ -1,304 +1,133 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta
-      name="description"
-      content="Snowball Pilot——场外雪球、凤凰合约的持仓管理工具。盯市、预警、事件跟踪、事后对账，一处搞定。数据完全存在本地，支持 macOS、Windows 与 iOS（TestFlight 公测）。"
-    />
-    <meta property="og:title" content="Snowball Pilot · 场外雪球、凤凰合约的持仓管理工具" />
-    <meta property="og:description" content="盯市、预警、事件跟踪、事后对账，一处搞定。数据完全存在本地。" />
-    <meta property="og:image" content="favicon.png" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fa" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a101f" />
-    <title>Snowball Pilot · 场外雪球、凤凰合约的持仓管理工具</title>
-    <script>
-      // 首屏前定主题，避免暗色偏好者看到白闪。明暗跟随系统，可手动切换（记入 localStorage）
-      (function () {
-        var saved = null;
-        try { saved = localStorage.getItem('sbp_theme'); } catch (e) {}
-        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-      })();
-    </script>
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body>
-    <div class="download-page">
-      <div class="download-inner">
-        <div class="topbar">
-          <a class="topbar-brand" href="./">
-            <img src="favicon.png" alt="" width="24" height="24" />
-            <span>Snowball Pilot</span>
-          </a>
-          <div class="topbar-actions">
-            <a
-              class="pill-btn"
-              href="https://github.com/songliao/Snowball-Pilot"
-              target="_blank"
-              rel="noreferrer"
-              >GitHub 仓库</a
-            >
-            <button class="pill-btn" id="theme-toggle" type="button" aria-label="切换明暗主题"></button>
-          </div>
-        </div>
-
-        <div class="download-hero">
-          <h1>Snowball Pilot</h1>
-          <p class="download-sub">场外雪球、凤凰合约的持仓管理工具</p>
-          <p class="download-version">最新版本<strong id="latest-version"></strong></p>
-        </div>
-
-        <div class="download-recommend" id="recommend" hidden>
-          <a class="download-btn" id="recommend-btn" href="#">下载</a>
-          <p class="download-recommend-note" id="recommend-note"></p>
-        </div>
-
-        <div class="download-groups">
-          <div class="download-group">
-            <h2>macOS</h2>
-            <ul class="download-requirements">
-              <li>需要 macOS 11 (Big Sur) 或更高版本</li>
-              <li>安装包已通过 Apple 签名与公证，下载后可直接打开</li>
-            </ul>
-            <a class="download-item" id="opt-mac-arm64" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-macOS-arm64.dmg">
-              <span class="download-item-label">Apple Silicon（M 系列芯片）</span>
-              <span class="download-item-note">2020 年及之后的 Mac</span>
-              <span class="download-item-file">Snowball-Pilot-macOS-arm64.dmg</span>
-            </a>
-            <a class="download-item" id="opt-mac-x64" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-macOS-x64.dmg">
-              <span class="download-item-label">Intel 芯片</span>
-              <span class="download-item-note">较老的 Intel Mac</span>
-              <span class="download-item-file">Snowball-Pilot-macOS-x64.dmg</span>
-            </a>
-          </div>
-          <div class="download-group">
-            <h2>Windows</h2>
-            <ul class="download-requirements">
-              <li>需要 Windows 10 及以上 64 位系统</li>
-              <li>应用无额外运行库依赖（自带 SQLite，无需 VC++ 运行库）</li>
-              <li>安装版在 Win11 24H2 上可能出现「无响应 / 无窗口」，该系统请改用便携版</li>
-              <li>Windows 安装包暂未签名，首次运行如遇 SmartScreen 拦截，点「更多信息 → 仍要运行」即可</li>
-            </ul>
-            <a class="download-item" id="opt-win-setup" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-Windows-Setup.exe">
-              <span class="download-item-label">安装版（Setup）</span>
-              <span class="download-item-note">按用户级安装，无需管理员权限</span>
-              <span class="download-item-file">Snowball-Pilot-Windows-Setup.exe</span>
-            </a>
-            <a class="download-item" id="opt-win-portable" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-Windows-Portable.exe">
-              <span class="download-item-label">便携版（免安装）</span>
-              <span class="download-item-note">Win11 24H2 建议</span>
-              <span class="download-item-file">Snowball-Pilot-Windows-Portable.exe</span>
-            </a>
-          </div>
-          <div class="download-group">
-            <h2>iOS（TestFlight 公测）</h2>
-            <ul class="download-requirements">
-              <li>需要 iOS 17.0 或更高版本，iPhone / iPad 通用</li>
-              <li>通过 Apple TestFlight 分发：先在 App Store 免费安装 TestFlight，再点下方链接加入公测</li>
-              <li>无需登录、无需注册账号，装上直接用</li>
-              <li>数据只存在本机，没有云同步；卸载 App 即清空数据，重要数据请先导出 CSV</li>
-              <li>公测构建约 90 天过期，过期后从本页重新获取新版即可</li>
-            </ul>
-            <a class="download-item" id="opt-ios" href="https://testflight.apple.com/join/EgUZprFc" target="_blank" rel="noreferrer">
-              <span class="download-item-label">TestFlight 公测（免费）</span>
-              <span class="download-item-note">iPhone / iPad 通用</span>
-              <span class="download-item-file">testflight.apple.com/join/EgUZprFc</span>
-            </a>
-          </div>
-        </div>
-
-        <div class="download-readme">
-          <h2 class="download-readme-title">主要功能与特点</h2>
-          <p class="download-readme-sub">
-            场外雪球、凤凰合约的持仓管理工具——盯市、预警、事件跟踪、事后对账，一处搞定。
-          </p>
-
-          <div class="ai-md download-readme-intro">
-            <h2>这是什么</h2>
-            <p>
-              你手上管着几十笔场外合约——雪球、凤凰。它们的条款各不相同：什么时候敲出、敲出线在哪、什么时候派息、派息线在哪、什么时候敲入、保证金留多少。
-            </p>
-            <p>这些条款一旦记错、漏记一次观察日，损失就是真金白银。</p>
-            <p>
-              Snowball Pilot 把这些条款录进去，之后所有数字自动算、所有日子自动提醒、所有记错的地方自动挑出来。你只需要看它指出来的地方。
-            </p>
-            <ul>
-              <li><strong>数据存在你自己电脑上</strong>，不联网也能用，不上传任何合约信息</li>
-              <li><strong>行情自动获取</strong>，价格、指数、敲入敲出状态自动更新</li>
-              <li><strong>每天打开就知道该看哪几笔</strong></li>
-            </ul>
-          </div>
-
-          <div class="feature-grid">
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">01</span>
-                <div>
-                  <h3>投资总览</h3>
-                  <p>今天打开第一眼</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>四张卡：名义本金、保证金、合约数、已了结收益，各分「存续中」与「累计」，当前敞口和历史赚亏一眼看出。</p>
-                <p>新增<strong>「已敲入合约」卡片</strong>，单独汇总已敲入合约的名义本金与保证金。已敲入仍算存续，不因敲入而减少敞口，也不按现价估算浮亏。</p>
-                <p>四大宽基指数实时行情与涨跌幅，10 秒到 5 分钟可调自动刷新。</p>
-                <p><strong>预警看板</strong>把快敲出、快派息、快敲入的合约排在前面，点进去直接看详情；已敲入合约不再重复报敲入预警。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">02</span>
-                <div>
-                  <h3>事件日历</h3>
-                  <p>今天是几号，该看哪几笔</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>月历上直接标出全部合约的关键日子：绿色 = 敲出观察日，蓝色 = 派息观察日。</p>
-                <p>每个事件都写着标的、合约编号、障碍价，点一下跳到持仓详情。</p>
-                <p>早上打开日历，今天要盯什么一目了然。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">03</span>
-                <div>
-                  <h3>持仓管理</h3>
-                  <p>所有合约一张表</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>按需排序，默认只显示存续中，可切到含已了结的全部；默认按事件早晚排。</p>
-                <p>每笔实时显示现价、下一敲出日、敲出距离、敲入距离、派息距离与赚亏。</p>
-                <p><strong>距离 = 1 − 障碍价 ÷ 现价</strong>，正绿负红、点列头排序。离敲入线越近越危险；已敲入合约不再显示敲入浮亏，但仍留在存续口径里。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">04</span>
-                <div>
-                  <h3>合约录入与跟踪</h3>
-                  <p>录进去，之后全自动</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p><strong>两种录入</strong>：填表（雪球、凤凰各一套表单，只显示该结构条款）；粘贴导入（券商要素文本自动识别结构，拆出敲出日与障碍价、敲入、保证金、返息，识别不了的字段明确提示「已忽略」）。</p>
-                <p><strong>两端互通</strong>：详情页「复制合约」生成的文本，可在另一端（桌面 ↔ iOS）「导入交易」粘贴完整回填。</p>
-                <p><strong>条款覆盖</strong>：敲出、敲入、保证金比例与最大亏损、凤凰派息、费用返息。</p>
-                <p><strong>状态流转</strong>：标记敲入（带日期）、登记敲出、登记到期自动算收益、凤凰派息登记；改错随时改、随时撤销。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">05</span>
-                <div>
-                  <h3>持仓详情</h3>
-                  <p>点位与收益一看便知</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>敲出观察、敲出收益估算、敲入预警三张卡，风险与预期收益一目了然。</p>
-                <p><strong>实时点位图</strong>把期初价、敲入线、敲出障碍、派息线、当前价画在同一张图上，安全垫厚度不用算。</p>
-                <p>凤凰派息障碍同时显示价格与百分比；票息、派息率固定 4 位小数完整展示。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">06</span>
-                <div>
-                  <h3>持仓分析</h3>
-                  <p>风险在哪</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p><strong>按标的环形图</strong>看本金是否过度集中；<strong>按结构环形图</strong>看雪球与凤凰占比。</p>
-                <p><strong>风险散点图</strong>：横轴安全垫、纵轴本金规模，越靠右下越危险——安全垫薄、规模又大的那几笔就是真正要盯的，点一下直达详情。</p>
-                <p>已敲入合约仍计入统计。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">07</span>
-                <div>
-                  <h3>合约检查</h3>
-                  <p>专门抓你记错的地方</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>拿历史行情与条款自动对账，七类问题一网打尽：<strong>漏记敲出、漏记敲入、漏记派息、误记敲出、误记敲入、误记派息、敲入日期不符</strong>。</p>
-                <p>漏记敲入 = 观察日收盘跌破敲入线却没标记；敲入日期不符 = 标记日期与实际跌破日对不上（到期观察只认到期日）。</p>
-                <p>每笔列出日期、障碍价、当日收盘价、差多少，点进去就能改；「添加备注」自动预填最大亏损。</p>
-                <p>这是<strong>事后对账工具</strong>，出问题时直接告诉你问题在哪。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">08</span>
-                <div>
-                  <h3>标的管理</h3>
-                  <p>行情数据维护</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>加删要跟踪的指数 / 标的；最新价与日 / 周 / 月 / 年涨跌按区间高低点着色。</p>
-                <p><strong>K 线图</strong>看历史走势随时切换；<strong>标的回溯</strong>拉近两年数据，新增标的第一天自动补全。</p>
-              </div>
-            </section>
-
-            <section class="feature-card">
-              <div class="feature-card-head">
-                <span class="feature-no">09</span>
-                <div>
-                  <h3>预警设置</h3>
-                  <p>提前量由你定</p>
-                </div>
-              </div>
-              <div class="ai-md feature-body">
-                <p>四个阈值自己调：敲出提前几天、离敲出线多近、离派息线多近、离敲入线多近。</p>
-                <p>改参数时立刻看到当前会触发哪些合约；打开桌面通知，到点主动弹窗。</p>
-                <p>已敲入合约不再重复报敲入预警，敲出 / 派息预警照常。</p>
-              </div>
-            </section>
-          </div>
-
-          <div class="ai-md download-readme-notes">
-            <h2>还需要知道的</h2>
-            <ul>
-              <li><strong>免登录</strong>：桌面版与 iOS 版都不需要注册登录，打开即进主界面</li>
-              <li><strong>两端互通</strong>：合约文本单笔复制、粘贴双向回填；CSV 导入导出口径一致</li>
-              <li><strong>自动更新</strong>：桌面版新版本自动下载安装，不用手动升级；iOS 版随 TestFlight 更新</li>
-              <li><strong>离线可用</strong>：历史行情存在本地，断网时合约检查、持仓分析、日历照常用</li>
-              <li><strong>界面</strong>：明暗两套主题，随时切换</li>
-            </ul>
-            <h2>快速上手建议</h2>
-            <ol>
-              <li>先进「标的」，把常跟的指数加进去，等历史数据回填完成</li>
-              <li>进「持仓管理」，把在手的合约录进来（优先用粘贴导入，快得多）</li>
-              <li>进「预警设置」，按你的风险偏好调四个阈值</li>
-              <li>以后每天：先看「投资总览」预警，再看「事件日历」今天有没有事</li>
-              <li>每季度末或了结一批后，跑一次「合约检查」补漏纠错</li>
-            </ol>
-          </div>
-        </div>
-
-        <p class="download-footer">
-          其他格式（绿色版 zip、历史版本等）见
-          <a href="https://github.com/songliao/Snowball-Pilot/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a>
-        </p>
-        <p class="download-footer download-copyright">© 2026 Snowball Pilot · 数据完全存在你自己的电脑上</p>
-      </div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Snowball Pilot · 雪球与凤凰合约持仓管理</title>
+  <meta name="description" content="管理场外雪球、凤凰合约。跟踪行情与观察日，区分敲出机会和敲入风险，核对派息与结算。支持 macOS、Windows、iPhone 和 iPad。">
+  <meta property="og:title" content="Snowball Pilot · 雪球与凤凰合约持仓管理">
+  <meta property="og:image" content="https://songliao.github.io/Snowball-Pilot/favicon.png">
+  <link rel="icon" href="favicon.png">
+  <script>
+    let saved;
+    try { saved = localStorage.getItem('sbp_theme') } catch {}
+    document.documentElement.dataset.theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></symbol>
+    <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></symbol>
+    <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 8V4L5 6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16V9H4m17 4h-6v4h6"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l5-6 3 3 6-7"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m12 2 9 4v6q0 6-9 10-9-4-9-10V6ZM8 12l3 3 5-6"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="mac" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 4l9-1.2V11H2zm10.5-1.4L22 1.4V11h-9.5zM2 12.5h9v8.7L2 20zm10.5 0H22v10.1l-9.5-1.2z"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="favicon.png" alt="" width="34" height="34">Snowball Pilot</a>
+      <nav aria-label="主导航"><a href="#preview">产品预览</a><a href="#features">核心功能</a><a href="#faq">常见问题</a></nav>
+      <button id="theme" aria-label="切换明暗主题"><svg><use href="#moon"/></svg></button>
+      <a class="btn small" href="#download"><svg><use href="#down"/></svg>下载应用</a>
     </div>
-
-    <script src="site.js"></script>
-  </body>
+  </header>
+  <main>
+    <div class="sky">
+      <section class="intro wrap">
+        <a class="version" href="https://github.com/songliao/Snowball-Pilot/releases/latest"><i></i>桌面版 <b id="version">v1.0.29</b><span>更新日志</span> ›</a>
+        <h1>雪球与凤凰，<em>持仓一目了然</em></h1>
+        <p>为场外期权持仓打造。从每日盯市、观察日提醒，到派息与结算核对。</p>
+        <div class="actions">
+          <a class="btn" id="primary" href="#download"><svg><use href="#down"/></svg><span>下载应用</span></a>
+          <a class="btn secondary" href="#preview" id="alternative">体验预览<svg><use href="#arrow"/></svg></a>
+        </div>
+        <div class="platforms">macOS　 ·　 Windows　 ·　 iPhone　 ·　 iPad</div>
+      </section>
+      <section class="window wrap" id="preview" aria-label="交互预览，所有数据均为示例">
+        <div class="chrome"><span class="lights"></span>Snowball Pilot<span>示例数据</span></div>
+        <div class="app">
+          <aside>
+            <strong class="brand"><img src="favicon.png" alt="" width="26" height="26">Snowball Pilot</strong>
+            <div class="tabs" aria-label="切换产品预览">
+              <button data-view="overview" aria-pressed="true"><svg><use href="#grid"/></svg>投资总览</button>
+              <button data-view="events"><svg><use href="#calendar"/></svg>事件日历</button>
+              <button data-view="positions"><svg><use href="#wallet"/></svg>持仓管理</button>
+              <button data-view="analysis"><svg><use href="#chart"/></svg>持仓分析</button>
+              <button data-view="checks"><svg><use href="#check"/></svg>合约检查</button>
+            </div>
+          </aside>
+          <div class="screen">
+            <div class="heading"><h2 id="view-title">投资总览</h2><button id="mask" aria-pressed="false"><svg><use href="#eye"/></svg>隐藏金额</button></div>
+            <div id="overview">
+              <div class="metrics">
+                <div>存续名义本金<strong data-money>¥ 12,800,000</strong></div>
+                <div>占用保证金<strong data-money>¥ 3,840,000</strong></div>
+                <div>存续合约<strong>16 <small>笔</small></strong></div>
+                <div>其中已敲入<strong>2 <small>笔</small></strong></div>
+                <div>已实现收益<strong class="positive" data-money>+¥ 486,200</strong></div>
+              </div>
+              <h3>市场行情</h3>
+              <div class="quotes" id="quotes"></div>
+              <h3>今日观察 <small>06 月 18 日</small></h3>
+              <div class="today"><span>敲出观察 <b>2</b></span><span>派息观察 <b>1</b></span><span>敲入预警 <b>1</b></span></div>
+              <div class="heading"><h3>合约提醒</h3><div id="filters" aria-label="筛选提醒">
+                <button aria-pressed="true">全部</button><button>敲出</button><button>派息</button><button>敲入</button>
+              </div></div>
+              <div class="rows" id="alerts" aria-live="polite"></div>
+            </div>
+            <div hidden id="detail" aria-live="polite"></div>
+            <noscript>启用 JavaScript 可切换预览，安装包可在下方直接下载。</noscript>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="wrap section" id="features">
+      <h2>从录入到结算，跟进每一笔合约</h2>
+      <div class="columns">
+        <article><svg><use href="#wallet"/></svg><h3>录入条款，梳理持仓</h3><p>粘贴合约条款或批量导入 CSV。按雪球、凤凰和存续状态筛选，查看名义本金与保证金占用。</p></article>
+        <article><svg><use href="#calendar"/></svg><h3>按观察日安排盯市</h3><p>先看自选行情，再看今天有哪些合约需要关注。设置提醒阈值，分别跟踪敲出机会、派息条件和敲入风险。</p></article>
+        <article><svg><use href="#check"/></svg><h3>收盘后，核对实际结果</h3><p>对照历史收盘价检查合约状态，逐期核对凤凰派息，登记实际到账金额和了结收益。</p></article>
+      </div>
+    </section>
+    <section id="download">
+      <div class="wrap section">
+        <h2>下载 Snowball Pilot</h2>
+        <p>免登录，持仓数据保存在本机。不同设备间可通过 CSV 转移。</p>
+        <div class="columns">
+          <article id="macos"><h3><svg><use href="#mac"/></svg> macOS</h3><p>macOS 11 及以上</p>
+            <a id="arm" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-macOS-arm64.dmg">Apple Silicon · M 系列</a>
+            <a id="intel" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-macOS-x64.dmg">Intel 芯片</a>
+          </article>
+          <article id="windows"><h3><svg><use href="#win"/></svg> Windows</h3><p>Windows 10 及以上 · 64 位</p>
+            <a id="setup" href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-Windows-Setup.exe">安装版 · Setup</a>
+            <a href="https://github.com/songliao/Snowball-Pilot/releases/latest/download/Snowball-Pilot-Windows-Portable.exe">便携版 · 免安装</a>
+          </article>
+          <article id="mobile"><h3><svg><use href="#phone"/></svg> iPhone / iPad</h3><p>iOS / iPadOS 17 及以上 · OTC Pilot</p>
+            <a href="https://apps.apple.com/app/testflight/id899247664">安装 TestFlight</a>
+            <a id="ios" href="https://testflight.apple.com/join/EgUZprFc">加入 TestFlight 公测</a>
+          </article>
+        </div>
+        <a class="more" href="https://github.com/songliao/Snowball-Pilot/releases">查看历史版本与其他格式 ↗</a>
+      </div>
+    </section>
+    <section class="wrap section" id="faq">
+      <h2>常见问题</h2>
+      <details><summary>如何选择适合电脑的安装包？</summary><p>在 Mac 的苹果菜单中打开「关于本机」，根据芯片选择 M 系列或 Intel。Windows 通常选择安装版，若 Windows 11 24H2 打开后没有窗口，可改用便携版。Windows 版本暂未签名，请确认下载来源。</p></details>
+      <details><summary>为什么手机上显示的是 OTC Pilot？</summary><p>OTC Pilot 是 Snowball Pilot 的 iPhone 和 iPad 客户端。请先安装 TestFlight，再点击公测链接。测试版本有有效期，请在 TestFlight 中及时更新。</p></details>
+      <details><summary>持仓会自动同步吗？</summary><p>各设备独立保存数据，没有自动云同步。在原设备导出 CSV，传到另一台设备后导入。卸载或更换设备前，请先备份并核对文件。</p></details>
+      <details><summary>第一次使用，从哪里开始？</summary><p>先在「标的管理」添加指数并等待历史行情回填，再导入或手动录入合约，核对障碍价和观察日。最后在「预警设置」调整提前天数和距离阈值。</p></details>
+      <details><summary>提醒是否意味着已敲出或已派息？</summary><p>提醒仅表示行情满足了你设置的关注条件。盘中价格和缓存数据仅供参考，请按合约条款核对观察日收盘价与实际结算记录。</p></details>
+    </section>
+  </main>
+  <footer class="wrap"><span>© 2026 Snowball Pilot</span><a href="https://github.com/songliao/Snowball-Pilot">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer>
+</body>
 </html>
