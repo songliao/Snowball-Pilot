@@ -198,7 +198,7 @@ struct DashboardView: View {
     // MARK: - 预警看板
 
     private var alertSection: some View {
-        let alerts = services.computeAlerts()
+        let groups = groupAlertEntries(services.computeAlerts())
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("合约提醒")
@@ -212,28 +212,34 @@ struct DashboardView: View {
                         .font(.caption)
                 }
             }
-            if alerts.isEmpty {
+            if groups.isEmpty {
                 Text("暂无合约提醒")
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
             } else {
-                ForEach(alerts, id: \.viewID) { alert in
-                    if let position = services.positions.first(where: {
-                        $0.id == alert.id && $0.structureType.rawValue == alert.structureType
-                    }) {
-                        NavigationLink(value: position) {
-                            VStack(alignment: .leading) {
-                                AlertCard(item: alert)
-                                if services.failedCodes.contains(alert.code) {
-                                    Text("行情更新失败 · 使用旧价").font(.caption2).foregroundStyle(.orange)
-                                } else if services.quoteInfo[alert.code]?.hasPrefix("缓存") == true {
-                                    Text("缓存价").font(.caption2).foregroundStyle(.secondary)
+                ForEach(groups) { group in
+                    Text("\(group.kind.title) · \(group.entries.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                    ForEach(group.entries) { entry in
+                        if let position = services.positions.first(where: {
+                            $0.id == entry.item.id && $0.structureType.rawValue == entry.item.structureType
+                        }) {
+                            NavigationLink(value: position) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    AlertCard(item: entry.item, reason: entry.reason)
+                                    if services.failedCodes.contains(entry.item.code) {
+                                        Text("行情更新失败 · 使用旧价").font(.caption2).foregroundStyle(.orange)
+                                    } else if services.quoteInfo[entry.item.code]?.hasPrefix("缓存") == true {
+                                        Text("缓存价").font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -356,20 +362,79 @@ extension AlertEngine.Reason.Tone {
     }
 }
 
+// MARK: - 提醒分组排序（与桌面端 alerts.ts groupAlertEntries 同规则）
+
+/// 事件类型；组序固定 敲入→敲出→派息（风险/机会/信息）
+private enum AlertKind: CaseIterable, Identifiable {
+    case knockIn, knockOut, coupon
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .knockIn: "敲入"
+        case .knockOut: "敲出"
+        case .coupon: "派息"
+        }
+    }
+}
+
+private extension AlertEngine.Reason {
+    /// tone 与事件类型一一对应（danger=敲入、opportunity=敲出、info=派息）
+    var kind: AlertKind {
+        switch tone {
+        case .danger: .knockIn
+        case .opportunity: .knockOut
+        case .info: .coupon
+        }
+    }
+}
+
+/// 单事件条目：一条合约的一种提醒
+private struct AlertEntry: Identifiable {
+    let item: AlertEngine.Item
+    let reason: AlertEngine.Reason
+
+    var id: String { item.viewID + "-" + reason.label }
+}
+
+private struct AlertEntryGroup: Identifiable {
+    let kind: AlertKind
+    let entries: [AlertEntry]
+
+    var id: AlertKind { kind }
+}
+
+/// 拆为单事件条目并分组排序：敲入组内「已跌破敲入线」最先，其余按生效日期升序
+/// （「每日观察」/空日期视作今天）；敲出/派息按日期升序，同日期按合约名。空组过滤。
+private func groupAlertEntries(_ alerts: [AlertEngine.Item]) -> [AlertEntryGroup] {
+    let today = AppDate.format(AppDate.startOfToday(calendar: .current))
+    let all = alerts.flatMap { item in item.reasons.map { AlertEntry(item: item, reason: $0) } }
+    return AlertKind.allCases.compactMap { kind in
+        let entries = all.filter { $0.reason.kind == kind }.sorted { a, b in
+            let ra = a.reason
+            let rb = b.reason
+            if kind == .knockIn {
+                let ab = ra.label.contains("已跌破")
+                let bb = rb.label.contains("已跌破")
+                if ab != bb { return ab }
+            }
+            let da = ra.date?.contains("-") == true ? ra.date! : today
+            let db = rb.date?.contains("-") == true ? rb.date! : today
+            if da != db { return da < db }
+            return a.item.title < b.item.title
+        }
+        return entries.isEmpty ? nil : AlertEntryGroup(kind: kind, entries: entries)
+    }
+}
+
 private struct AlertCard: View {
     let item: AlertEngine.Item
-
-    private var toneColor: Color {
-        let tones = item.reasons.map(\.tone)
-        if tones.contains(.danger) { return .red }
-        if tones.contains(.opportunity) { return .teal }
-        return .blue
-    }
+    let reason: AlertEngine.Reason
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Circle().fill(toneColor).frame(width: 8, height: 8)
+                Circle().fill(reason.tone.color).frame(width: 8, height: 8)
                 Text(item.title)
                     .font(.subheadline.weight(.medium))
                 Spacer()
@@ -377,29 +442,27 @@ private struct AlertCard: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(item.reasons.enumerated()), id: \.offset) { _, reason in
-                HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: icon(for: reason.tone))
-                        .font(.caption2)
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: icon(for: reason.tone))
+                    .font(.caption2)
+                    .foregroundStyle(reason.tone.color)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(reason.label).font(.caption.weight(.medium))
                         .foregroundStyle(reason.tone.color)
-                        .frame(width: 14)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(reason.label).font(.caption.weight(.medium))
-                            .foregroundStyle(reason.tone.color)
-                        if let date = reason.date {
-                            Text(date == AppDate.format(AppDate.startOfToday(calendar: .current)) ? "今天 · " + date : date)
-                                .font(.caption.monospacedDigit())
-                        }
+                    if let date = reason.date {
+                        Text(date == AppDate.format(AppDate.startOfToday(calendar: .current)) ? "今天 · " + date : date)
+                            .font(.caption.monospacedDigit())
                     }
-                    Spacer(minLength: 4)
-                    Text(reason.gap == 0 ? "恰在障碍线" : (reason.gap > 0 ? "低于 " : "高于 ") + String(format: "%.2f%%", abs(reason.gap)))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 4)
+                Text(reason.gap == 0 ? "恰在障碍线" : (reason.gap > 0 ? "低于 " : "高于 ") + String(format: "%.2f%%", abs(reason.gap)))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(toneColor.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(reason.tone.color.opacity(0.08)))
     }
 
     private func icon(for tone: AlertEngine.Reason.Tone) -> String {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo, Fragment } from 'react'
 import {alertKey,positionKey,schedule,distance} from '../utils/portfolio'
 import dayjs from 'dayjs'
 import { Card, Row, Col, Button, Popover, Switch, Segmented } from 'antd'
@@ -10,7 +10,7 @@ import { usePositionStore } from '../stores/positionStore'
 import { useAlertSettingsStore } from '../stores/alertSettingsStore'
 import { useMarketStore } from '../stores/marketStore'
 import { formatMoney } from '../utils/format'
-import { computeAlerts, type AlertItem } from '../utils/alerts'
+import { computeAlerts, groupAlertEntries, type AlertItem, type AlertEntry } from '../utils/alerts'
 import type { PositionData } from '../utils/calc'
 
 interface IndexQuoteData {
@@ -295,10 +295,25 @@ export default function Dashboard() {
   const released = history.day !== today ? [] : Object.values(history.items).filter(a =>
     !alerts.some(x => alertKey(x) === alertKey(a)) && !failed[a.code] && latestPrices[a.code] &&
     activePositions.some(p => positionKey(p) === alertKey(a)))
-  const urgency = (a:AlertItem) => Math.min(...a.reasons.map(r => r.label.includes('敲入') ? 0 : r.date === today ? 1 : 2))
-  const visible = (filter === '已解除' ? released : alerts).filter(a =>
-    ['当前','已解除'].includes(filter) || a.reasons.some(r => r.label.includes(filter)))
-    .sort((a,b) => urgency(a)-urgency(b) || (a.reasons[0].date || '').localeCompare(b.reasons[0].date || ''))
+  // 合约提醒：拆为单事件条目，按类型分组（敲入→敲出→派息）、组内日期由近到远（groupAlertEntries）
+  const alertGroups = useMemo(
+    () => groupAlertEntries(filter === '已解除' ? released : alerts, today),
+    [filter, released, alerts, today]
+  )
+  const visibleEntries = useMemo(
+    () => filter === '当前' || filter === '已解除'
+      ? alertGroups.flatMap(g => g.entries)
+      : (alertGroups.find(g => g.kind === filter)?.entries ?? []),
+    [alertGroups, filter]
+  )
+  const renderEntry = (e: AlertEntry) => <button className="risk-line" key={alertKey(e.item)+':'+e.reason.label} onClick={()=>navigate('/positions/'+e.item.structureType+'/'+e.item.id,{state:{from:'/'}})}>
+    <span><b>{e.item.title}</b><small>{STRUCTURE_LABEL[e.item.structureType]} · {e.item.code}</small></span>
+    <span>{e.item.cur.toFixed(2)}<small>{filter==='已解除' ? '触发时价格' : failed[e.item.code] ? '更新失败 · 旧价' : quoteInfo[e.item.code]?.startsWith('缓存') ? '缓存价' : quoteInfo[e.item.code]?.startsWith('手动') ? '手动录入' : '参考价'}</small></span>
+    <span><span className="risk-reason">
+      <span className={e.reason.tone}>{e.reason.label}</span>
+      <span>{e.reason.date === today ? '今天 · ' : ''}{e.reason.date}</span><b>{distance(e.item.cur,e.reason.level,e.reason.label.includes('敲入'))}</b>
+    </span></span><span>›</span>
+  </button>
   const events = activePositions.flatMap(p => schedule(p)).filter(e => e.date === today)
   const go = (search: string) => navigate('/positions?' + search)
   return (
@@ -461,15 +476,12 @@ export default function Dashboard() {
           <Button type="link" onClick={()=>navigate('/settings/alerts')}>预警设置</Button>
         </div>
         <p className="subtle">已取得价格 {activePositions.filter(p=>latestPrices[p.underlying_code || '']).length} / {activeContracts} 笔 · 缓存或盘中价格仅供观察，登记前请核对收盘价。已解除仅统计本次查看期间。</p>
-        {!visible.length && <p className="empty-note">{!positions.length ? '暂无持仓，请新增合约或导入 CSV' : '当前筛选下没有预警记录'}</p>}
-        {visible.map(a => <button className="risk-line" key={alertKey(a)} onClick={()=>navigate('/positions/'+a.structureType+'/'+a.id,{state:{from:'/'}})}>
-          <span><b>{a.title}</b><small>{STRUCTURE_LABEL[a.structureType]} · {a.code}</small></span>
-          <span>{a.cur.toFixed(2)}<small>{filter==='已解除' ? '触发时价格' : failed[a.code] ? '更新失败 · 旧价' : quoteInfo[a.code]?.startsWith('缓存') ? '缓存价' : quoteInfo[a.code]?.startsWith('手动') ? '手动录入' : '参考价'}</small></span>
-          <span>{a.reasons.map((r,i)=><span key={i} className="risk-reason">
-            <span className={r.tone}>{r.label}</span>
-            <span>{r.date === today ? '今天 · ' : ''}{r.date}</span><b>{distance(a.cur,r.level,r.label.includes('敲入'))}</b>
-          </span>)}</span><span>›</span>
-        </button>)}
+        {!visibleEntries.length && <p className="empty-note">{!positions.length ? '暂无持仓，请新增合约或导入 CSV' : '当前筛选下没有预警记录'}</p>}
+        {filter === '当前' && alertGroups.map(g => <Fragment key={g.kind}>
+          <div className="risk-group-head">{g.kind} · {g.entries.length}</div>
+          {g.entries.map(renderEntry)}
+        </Fragment>)}
+        {filter !== '当前' && visibleEntries.map(renderEntry)}
       </section>
 
     </div>

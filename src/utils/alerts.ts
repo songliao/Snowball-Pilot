@@ -143,3 +143,61 @@ export function computeAlerts(
   }
   return result
 }
+
+// ——— 合约提醒的分组与排序（视图层用，两端 iOS DashboardView 同规则） ———
+
+export type AlertKind = '敲入' | '敲出' | '派息'
+
+/** 事件类型：按理由文案推导（与总览页既有 label.includes 惯例一致） */
+export function reasonKind(r: AlertReason): AlertKind {
+  if (r.label.includes('敲入')) return '敲入'
+  if (r.label.includes('敲出')) return '敲出'
+  return '派息'
+}
+
+export interface AlertEntry {
+  item: AlertItem
+  reason: AlertReason
+}
+
+export interface AlertGroup {
+  kind: AlertKind
+  entries: AlertEntry[]
+}
+
+/** 生效日期：敲入的「每日观察」/空日期视作今天 */
+function effectiveDate(r: AlertReason, today: string): string {
+  return (r.date && r.date.includes('-') ? r.date : today)
+}
+
+/**
+ * 拆分为单事件条目并分组排序：组序固定 敲入→敲出→派息；
+ * 敲入组内已跌破最先，其余按生效日期升序；敲出/派息按日期升序，同日期按合约名。
+ * 返回值过滤空组。
+ */
+export function groupAlertEntries(alerts: AlertItem[], today: string): AlertGroup[] {
+  const entries: AlertEntry[] = alerts.flatMap((item) =>
+    item.reasons.map((reason) => ({ item, reason }))
+  )
+  const kinds: AlertKind[] = ['敲入', '敲出', '派息']
+  return kinds
+    .map((kind) => ({
+      kind,
+      entries: entries
+        .filter((e) => reasonKind(e.reason) === kind)
+        .sort((x, y) => {
+          const a = x.reason
+          const b = y.reason
+          if (kind === '敲入') {
+            const ab = a.label.includes('已跌破') ? 0 : 1
+            const bb = b.label.includes('已跌破') ? 0 : 1
+            if (ab !== bb) return ab - bb
+          }
+          return (
+            effectiveDate(a, today).localeCompare(effectiveDate(b, today)) ||
+            x.item.title.localeCompare(y.item.title)
+          )
+        })
+    }))
+    .filter((g) => g.entries.length > 0)
+}
