@@ -1,7 +1,8 @@
-import { ledger } from '../utils/portfolio'
+import { ledger, positionKey } from '../utils/portfolio'
+import { findOmissions, type Omission } from '../utils/contractCheck'
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { Card, Button, Table, Tag, message, Empty, Spin, Modal, Input } from 'antd'
-import { SearchOutlined, EyeOutlined, ExclamationCircleOutlined, EditOutlined } from '@ant-design/icons'
+import { Card, Button, Table, Tag, message, Empty, Spin, Modal, Input, DatePicker, InputNumber, Descriptions, Alert } from 'antd'
+import { SearchOutlined, EyeOutlined, ExclamationCircleOutlined, EditOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { usePositionStore } from '../stores/positionStore'
@@ -9,71 +10,15 @@ import { useThemeStore } from '../stores/themeStore'
 import { STATUS_MAP } from '../utils/format'
 import type { PositionData, PriceData } from '../utils/calc'
 
-interface MissedKo {
-  type: 'ko'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-}
+type RemarkItem = Omit<Omission, 'type'> & (
+  | { type: 'false_ko' | 'false_coupon' | 'false_ki' }
+  | { type: 'ki_date'; markedDate: string }
+)
+type MissedItem = Omission | RemarkItem
 
-interface MissedCoupon {
-  type: 'coupon'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
+function isOmission(item: MissedItem): item is Omission {
+  return item.type === 'ko' || item.type === 'ki' || item.type === 'coupon'
 }
-
-interface FalseKo {
-  type: 'false_ko'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-}
-
-interface FalseCoupon {
-  type: 'false_coupon'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-}
-
-interface MissedKi {
-  type: 'ki'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-}
-
-interface FalseKi {
-  type: 'false_ki'
-  position: PositionData
-  date: string
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-}
-
-interface KiDateMismatch {
-  type: 'ki_date'
-  position: PositionData
-  date: string        // 实际跌破日
-  barrier: number
-  barrierPrice: number
-  closePrice: number
-  markedDate: string  // 合约上标记的敲入日期（可能为空）
-}
-
-type MissedItem = MissedKo | MissedCoupon | FalseKo | FalseCoupon | MissedKi | FalseKi | KiDateMismatch
 
 const STRUCTURE_LABEL: Record<string, string> = { snowball: '雪球', phoenix: '凤凰' }
 
@@ -103,7 +48,7 @@ const fmtCny = (n: number) =>
   `¥${n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 // 生成检查内容摘要，预填到备注，便于正式操作时参考
-function buildCheckSummary(item: MissedItem): string {
+function buildCheckSummary(item: RemarkItem): string {
   const pos = item.position
   const lines = [
     `合约检查 · ${pos.contract_no || '—'}`,
@@ -116,7 +61,7 @@ function buildCheckSummary(item: MissedItem): string {
   if (pos.notional != null) lines.push(`名义本金：${pos.notional.toLocaleString('zh-CN')}`)
 
   // 金额：敲入事件给出最大亏损，派息事件给出派息金额，敲出事件给出敲出票息金额
-  if (item.type === 'ki' || item.type === 'false_ki' || item.type === 'ki_date') {
+  if (item.type === 'false_ki' || item.type === 'ki_date') {
     if (pos.notional != null) {
       const lossPct = (pos.max_loss_pct ?? 0) * 100
       const loss = pos.notional * (pos.max_loss_pct ?? 0)
@@ -126,7 +71,7 @@ function buildCheckSummary(item: MissedItem): string {
       lines.push(`敲入标记日：${item.markedDate || '（空）'}`)
       lines.push(`实际跌破日：${dayjs(item.date).format('YYYY-MM-DD')}（按行情与观察方式判定）`)
     }
-  } else if ((item.type === 'coupon' || item.type === 'false_coupon') && pos.coupon_rate != null) {
+  } else if (item.type === 'false_coupon' && pos.coupon_rate != null) {
     const div = 1 - (pos.income_dividend_pct ?? 0)
     const amount = pos.notional != null ? pos.notional * pos.coupon_rate * div : null
     const rateStr = `${(pos.coupon_rate * 100).toFixed(2)}%`
@@ -138,7 +83,7 @@ function buildCheckSummary(item: MissedItem): string {
     }
   }
 
-  if (item.type === 'ko' || item.type === 'false_ko') {
+  if (item.type === 'false_ko') {
     try {
       const koDates = parseField(pos.knock_out_dates)
       const koCoupons = parseField(pos.knock_out_coupons)
@@ -175,12 +120,13 @@ let savedDataAsOf: string | null = null
 
 export default function ContractCheck() {
   const navigate = useNavigate()
-  const { positions, fetchAll } = usePositionStore()
+  const { fetchAll } = usePositionStore()
   const isDark = useThemeStore((s) => s.mode === 'dark')
   const [checking, setChecking] = useState(false)
   const [results, setResults] = useState<MissedItem[]>(savedResults)
   const [checked, setChecked] = useState(savedChecked)
   const [dataAsOf, setDataAsOf] = useState<string | null>(savedDataAsOf)
+  const [verifyTarget, setVerifyTarget] = useState<Omission | null>(null)
   const [remarkTarget, setRemarkTarget] = useState<PositionData | null>(null)
   const [remarkValue, setRemarkValue] = useState('')
   const [remarkSaving, setRemarkSaving] = useState(false)
@@ -199,7 +145,7 @@ export default function ContractCheck() {
     return null
   }
 
-  const runCheck = useCallback(async () => {
+  const runCheck = useCallback(async (quiet = false) => {
     gaps.clear()
     savedCoverage = []
     setCoverage([])
@@ -211,7 +157,7 @@ export default function ContractCheck() {
       await fetchAll()
       const all = usePositionStore.getState().positions
       const today = dayjs().startOf('day')
-      const active = all.filter((p) => p.status === 'active' || p.status === 'knocked_in')
+      const todayText = today.format('YYYY-MM-DD')
 
       if (!all.length) {
         message.info('没有合约')
@@ -266,75 +212,13 @@ export default function ContractCheck() {
         return rows
       }
 
-      for (const pos of active) {
-        const initialPrice = pos.initial_price
-        if (initialPrice == null) continue
-        const sortedPrices = await getPrices(pos.underlying_code)
-        if (!sortedPrices.length) continue
-
-        // 敲出检查（雪球 + 凤凰）
-        if (pos.structure_type === 'snowball' || pos.structure_type === 'phoenix') {
-          let koDates: string[] = [], koBarriers: number[] = []
-          try {
-            koDates = pos.knock_out_dates ? JSON.parse(pos.knock_out_dates) : []
-            koBarriers = pos.knock_out_barriers ? JSON.parse(pos.knock_out_barriers) : []
-          } catch { /* skip */ }
-
-          for (let i = 0; i < koDates.length; i++) {
-            const koDate = dayjs(koDates[i]).startOf('day')
-            // 含今天：收盘后今日观察日即可参与检查，无需等到次日
-            if (!koDate.isValid() || koDate.isAfter(today)) continue
-            const barrierPct = koBarriers[i] ?? koBarriers[koBarriers.length - 1]
-            if (barrierPct == null) continue
-            const barrierPrice = initialPrice * (barrierPct / 100)
-            const closePrice = findClosePrice(sortedPrices, koDate)
-            if (closePrice != null && closePrice >= barrierPrice) {
-              missed.push({ type: 'ko', position: pos, date: koDates[i], barrier: barrierPct, barrierPrice, closePrice })
-            }
-          }
-        }
-
-        // 漏记敲入检查（雪球 + 凤凰，存续中且未标记敲入）：观察日收盘 ≤ 敲入障碍价
-        if (pos.status === 'active' && !pos.is_ki) {
-          const kiBarrier = pos.knock_in_barrier
-          if (kiBarrier != null && kiBarrier > 0) {
-            const kiPrice = initialPrice * kiBarrier
-            const hit = kiCloseSeries(pos, sortedPrices).find((c) => c.closePrice <= kiPrice)
-            if (hit) {
-              missed.push({ type: 'ki', position: pos, date: hit.date, barrier: kiBarrier * 100, barrierPrice: kiPrice, closePrice: hit.closePrice })
-            }
-          }
-        }
-
-        // 派息检查（凤凰）
-        if (pos.structure_type === 'phoenix') {
-          const couponBarrier = pos.coupon_barrier
-          if (couponBarrier == null) continue
-          let couponDates: string[] = []
-          try { couponDates = pos.coupon_dates ? JSON.parse(pos.coupon_dates) : [] } catch { continue }
-          const rows = ledger(pos)
-          if (!rows) { gaps.add((pos.contract_no || pos.id) + " 派息待核"); continue }
-          const paidDates = new Set(rows.map(r => r.observation))
-
-          for (const dateStr of couponDates) {
-            const cd = dayjs(dateStr).startOf('day')
-            // 含今天：收盘后今日派息观察日即可参与检查
-            if (!cd.isValid() || cd.isAfter(today)) continue
-            if (paidDates.has(dateStr)) continue
-            const closePrice = findClosePrice(sortedPrices, cd)
-            if (closePrice != null && closePrice >= initialPrice * couponBarrier) {
-              missed.push({ type: 'coupon', position: pos, date: dateStr, barrier: couponBarrier * 100, barrierPrice: initialPrice * couponBarrier, closePrice })
-            }
-          }
-        }
-      }
-
-      // 误记敲出 + 误记敲入 + 误记派息检查（遍历全部合约）
       for (const pos of all) {
         const initialPrice = pos.initial_price
         if (initialPrice == null) continue
         const sortedPrices = await getPrices(pos.underlying_code)
         if (!sortedPrices.length) continue
+
+        missed.push(...findOmissions(pos, sortedPrices, todayText, gaps))
 
         // 误记敲出：已敲出合约，但所有敲出观察日收盘价均未达标
         if (pos.status === 'knocked_out') {
@@ -355,7 +239,7 @@ export default function ContractCheck() {
               if (!koDate.isValid() || koDate.isAfter(today)) continue
               const barrierPct = koBarriers[i] ?? koBarriers[koBarriers.length - 1]
               if (barrierPct == null) continue
-              const barrierPrice = initialPrice * (barrierPct / 100)
+              const barrierPrice = initialPrice * barrierPct / 100
               const closePrice = findClosePrice(sortedPrices, koDate)
               if (closePrice == null) { complete=false; continue }
 
@@ -435,6 +319,7 @@ export default function ContractCheck() {
       const globalLatest = await window.api.prices.getLatestDate()
       setDataAsOfAndSave(globalLatest || (dataAsOfDay ? dayjs(dataAsOfDay).format('YYYY-MM-DD') : null))
 
+      if (quiet) return
       if (missed.length === 0) {
         message.info(gaps.size ? '部分记录待核对' : '已检查数据未发现异常')
       } else {
@@ -456,7 +341,7 @@ export default function ContractCheck() {
         message.warning(`发现 ${parts.join('、')}`)
       }
     } catch (e) {
-      message.error('检查过程出错，请重试')
+      message.error(quiet ? '标记已保存，刷新失败，请重新检查' : '检查过程出错，请重试')
       console.error(e)
     } finally {
       setChecking(false)
@@ -477,7 +362,7 @@ export default function ContractCheck() {
 
   // 点击「备注」：先弹窗让用户查看/补充，确认后再写入该合约 notes。
   // 预填检查内容（已有备注则追加去重），用户可在此基础上补充自己的备注。
-  const openRemark = (item: MissedItem) => {
+  const openRemark = (item: RemarkItem) => {
     const pos = item.position
     const existing = (pos.notes || '').trim()
     const summary = buildCheckSummary(item)
@@ -598,7 +483,7 @@ export default function ContractCheck() {
             {/* 敲入日期不符：状态标签下方补一行标记日期 */}
             {r.type === 'ki_date' && (
               <div style={{ fontSize: 11, opacity: 0.65, marginTop: 2 }}>
-                标记 {(r as KiDateMismatch).markedDate || '（空）'}
+                标记 {r.markedDate || '（空）'}
               </div>
             )}
           </div>
@@ -608,22 +493,28 @@ export default function ContractCheck() {
     {
       title: '操作',
       key: 'action',
-      width: 60,
+      width: 150,
       render: (_: any, r: MissedItem) => (
-        <>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <Button
-            type="text" size="small" className="icon-btn" title="查看"
+            type="text" size="small" className="icon-btn" title="查看合约"
             onClick={() => navigate(`/positions/${r.position.structure_type}/${r.position.id}`, { state: { from: '/contract-check' } })}
           >
             <span className="nav-icon-circle"><EyeOutlined /></span>
           </Button>
-          <Button
-            type="text" size="small" className="icon-btn" title="备注：查看/补充后写入"
-            onClick={() => openRemark(r)}
-          >
-            <span className="nav-icon-circle"><EditOutlined /></span>
-          </Button>
-        </>
+          {isOmission(r) ? (
+            <Button type="link" size="small" icon={<CheckCircleOutlined />} onClick={() => setVerifyTarget(r)}>
+              核验并标记
+            </Button>
+          ) : (
+            <Button
+              type="text" size="small" className="icon-btn" title="备注：查看/补充后写入"
+              onClick={() => openRemark(r)}
+            >
+              <span className="nav-icon-circle"><EditOutlined /></span>
+            </Button>
+          )}
+        </div>
       )
     }
   ]
@@ -648,7 +539,7 @@ export default function ContractCheck() {
           className="toolbar-btn"
           icon={<span className="nav-icon-circle nav-icon-circle--add"><SearchOutlined /></span>}
           loading={checking}
-          onClick={runCheck}
+          onClick={() => runCheck()}
         >
           开始检查
         </Button>
@@ -701,7 +592,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `ko-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -710,7 +601,7 @@ export default function ContractCheck() {
               <div style={{ marginBottom: 12, fontSize: 13, color: mutedText }}>
                 <Tag color="volcano" style={{ marginRight: 8 }}>遗漏敲入</Tag>
                 共 <span style={{ color: '#ef4444', fontWeight: 600 }}>{kiResults.length}</span> 条：
-                以下观察日标的价格跌破敲入障碍价但未标记敲入
+                以下观察日收盘价触及或低于敲入障碍价，但未标记敲入
               </div>
               <Table
                 dataSource={kiResults}
@@ -718,7 +609,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `ki-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -735,7 +626,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `cp-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -752,7 +643,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `fko-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -769,7 +660,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `fki-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -786,7 +677,7 @@ export default function ContractCheck() {
                 rowKey={(r) => `kid-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
@@ -803,11 +694,26 @@ export default function ContractCheck() {
                 rowKey={(r) => `fcp-${r.position.structure_type}-${r.position.id}-${r.date}`}
                 size="middle"
                 pagination={false}
-                scroll={{ x: 850 }}
+                scroll={{ x: 940 }}
               />
             </Card>
           )}
         </>
+      )}
+
+      {verifyTarget && (
+        <VerificationModal
+          issue={verifyTarget}
+          pending={verifyTarget.type === 'ko' ? results.filter(r =>
+            isOmission(r) && positionKey(r.position) === positionKey(verifyTarget.position) &&
+            r !== verifyTarget && r.date <= verifyTarget.date
+          ).sort((a, b) => a.date.localeCompare(b.date)) : []}
+          onCancel={() => setVerifyTarget(null)}
+          onSaved={() => {
+            setVerifyTarget(null)
+            void runCheck(true)
+          }}
+        />
       )}
 
       <Modal
@@ -828,5 +734,89 @@ export default function ContractCheck() {
         />
       </Modal>
     </div>
+  )
+}
+
+const MARK_ACTION = { ki: '标记敲入', ko: '标记敲出', coupon: '登记派息' }
+
+function VerificationModal({ issue, pending, onCancel, onSaved }: {
+  issue: Omission
+  pending: MissedItem[]
+  onCancel: () => void
+  onSaved: () => void
+}) {
+  const { position: pos, type, date, barrierPrice, closePrice } = issue
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [amount, setAmount] = useState<number | null>(null)
+  const [payment, setPayment] = useState<dayjs.Dayjs | null>(dayjs())
+  const coupon = type === 'coupon'
+  const payable = coupon && pos.notional && pos.coupon_rate
+    ? pos.notional * pos.coupon_rate * (1 - (pos.income_dividend_pct ?? 0)) : null
+  const invalid = coupon && (amount == null || amount < 0 || !payment ||
+    payment.isBefore(date, 'day') || payment.isAfter(dayjs(), 'day'))
+
+  const confirm = async () => {
+    if (saving || invalid) return
+    setSaving(true)
+    try {
+      const failure = await window.api.positions.verifyOmission({
+        issue, amount, payment: coupon ? payment?.format('YYYY-MM-DD') : undefined
+      })
+      if (failure) {
+        setError(failure)
+        setSaving(false)
+        return
+      }
+      message.success(`${pos.contract_no || pos.product_name || pos.underlying_code} · ${date} 已${MARK_ACTION[type]}`)
+      onSaved()
+    } catch {
+      setError('登记失败，请重试')
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      className="solid-modal" open title={`核验并标记 · ${EVENT_LABEL[type]}`}
+      onCancel={onCancel} onOk={confirm} okText={`确认${MARK_ACTION[type]}`} cancelText="取消"
+      confirmLoading={saving} okButtonProps={{ disabled: invalid || saving }} cancelButtonProps={{ disabled: saving }}
+      closable={!saving} keyboard={!saving} mask={{ closable: false }}
+    >
+      <Descriptions column={1} size="small" style={{ marginBlock: 16 }}>
+        <Descriptions.Item label="合约">{pos.contract_no || pos.product_name || '—'} · {STRUCTURE_LABEL[pos.structure_type || '']} · {pos.underlying_code}</Descriptions.Item>
+        <Descriptions.Item label="观察日">{date}</Descriptions.Item>
+        <Descriptions.Item label="收盘价与障碍价">
+          <b>{closePrice.toFixed(2)} {type === 'ki' ? '≤' : '≥'} {barrierPrice.toFixed(2)}</b>（{issue.barrier.toFixed(2)}%）
+        </Descriptions.Item>
+        {!coupon && <Descriptions.Item label="合约状态">
+          {STATUS_MAP[pos.status || '']?.label} → {type === 'ki' ? '已敲入' : '已敲出'}（{date}）
+        </Descriptions.Item>}
+        {payable != null && <Descriptions.Item label="预计派息">{fmtCny(payable)}</Descriptions.Item>}
+      </Descriptions>
+      {pending.length > 0 && (
+        <Alert type="warning" showIcon title="建议先核对以下遗漏，敲出了结后将停止检查该合约的遗漏"
+          description={<div style={{ maxHeight: 96, overflowY: 'auto' }}>
+            {pending.map(r => <div key={r.type + r.date}>{r.date} · {EVENT_LABEL[r.type]}</div>)}
+          </div>} />
+      )}
+      {coupon && (
+        <>
+          <label htmlFor="payment-day">实际到账日</label>
+          <DatePicker id="payment-day" value={payment} onChange={setPayment} allowClear={false}
+            disabledDate={d => d.isBefore(date, 'day') || d.isAfter(dayjs(), 'day')}
+            style={{ width: '100%', marginBlock: '6px 14px' }} />
+        </>
+      )}
+      {type !== 'ki' && (
+        <div style={{ marginTop: 12 }}>
+          <label htmlFor="verified-amount">{coupon ? '实际到账金额（元）' : '实际净收益（元）'}</label>
+          <InputNumber id="verified-amount" value={amount} onChange={setAmount} precision={2}
+            min={coupon ? 0 : undefined} style={{ width: '100%', marginTop: 6 }}
+            placeholder={coupon ? '请按实际到账金额填写' : '亏损填负数，待结算留空'} />
+        </div>
+      )}
+      {error && <Alert role="alert" type="error" showIcon title={error} style={{ marginTop: 12 }} />}
+    </Modal>
   )
 }

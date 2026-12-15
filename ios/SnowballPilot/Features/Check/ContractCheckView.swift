@@ -1,36 +1,17 @@
 import SwiftUI
 
-/// 合约检查：用历史行情对账，抓漏记/误记的敲出与派息（与桌面端 ContractCheck 规则一致）。
+/// 合约检查：用历史行情对账，核对敲出、敲入与派息（与桌面端 ContractCheck 规则一致）。
 struct ContractCheckView: View {
     @Environment(AppServices.self) private var services
 
-    struct Issue: Identifiable {
-        let id: String
-        let kind: Kind
-        var position: Position
-        let observationDate: String
-        let barrierPrice: Double
-        let barrierLabel: String   // 已含百分比文案
-        let closePrice: Double
-        var note: String = ""      // 附加说明（敲入日期不符时放标记日期）
-
-        enum Kind: String, CaseIterable {
-            case missedKnockOut = "漏记敲出"
-            case missedKnockIn = "漏记敲入"
-            case missedCoupon = "漏记派息"
-            case falseKnockOut = "误记敲出"
-            case falseKnockIn = "误记敲入"
-            case kiDateMismatch = "敲入日期不符"
-            case falseCoupon = "误记派息"
-        }
-    }
+    typealias Issue = ContractIssue
 
     @State private var gaps: [String] = []
     @State private var issues: [Issue] = []
     @State private var dataAsOf: String?
     @State private var running = false
     @State private var hasRun = false
-    @State private var notesTarget: Issue?
+    @State private var actionTarget: Issue?
     @State private var detailTarget: Position?
     @State private var saveError: String?
 
@@ -38,7 +19,7 @@ struct ContractCheckView: View {
         List {
             Section {
                 Button {
-                    Task { await run() }
+                    run()
                 } label: {
                     HStack {
                         if running {
@@ -71,13 +52,22 @@ struct ContractCheckView: View {
         .navigationTitle("合约检查")
         .navigationBarTitleDisplayMode(.inline)
         // 详情页走 item 版导航：行内若放 NavigationLink，它会吞掉整行的点击，
-        // 导致同一行的「备注」按钮点不到、直接跳详情。
+        // 导致同一行的操作按钮点不到、直接跳详情。
         .navigationDestination(item: $detailTarget) { position in
             PositionDetailView(position: position)
         }
-        .sheet(item: $notesTarget) { issue in
-            NotesSheet(initialText: prefilledNotes(for: issue)) { newText in
-                appendNotes(newText, to: issue)
+        .sheet(item: $actionTarget) { issue in
+            if let action = issue.kind.markAction {
+                VerificationSheet(issue: issue, action: action, pending: pendingIssues(for: issue)) { amount, payment in
+                    guard let db = services.userDatabase.database else { throw AppServices.ServicesError.databaseClosed }
+                    try issue.verifyAndMark(in: db, amount: amount, payment: payment)
+                    services.reloadPositions()
+                    run()
+                }
+            } else {
+                NotesSheet(initialText: prefilledNotes(for: issue)) { newText in
+                    appendNotes(newText, to: issue)
+                }
             }
         }
         .alert("保存失败", isPresented: Binding(
@@ -91,14 +81,22 @@ struct ContractCheckView: View {
         .task {
             // 截图走查：`-autorun` 启动即自动执行一次检查
             if !hasRun, ProcessInfo.processInfo.arguments.contains("-autorun") {
-                await run()
+                run()
             }
         }
     }
 
-    // MARK: - 检查逻辑（敲出/派息与桌面端一致，敲入为 iOS 扩展规则）
+    private func pendingIssues(for issue: Issue) -> [Issue] {
+        guard issue.kind == .missedKnockOut else { return [] }
+        return issues.filter {
+            $0.position.unionKey == issue.position.unionKey && $0.id != issue.id &&
+            $0.kind.markAction != nil && $0.observationDate <= issue.observationDate
+        }.sorted { $0.observationDate < $1.observationDate }
+    }
 
-    private func run() async {
+    // MARK: - 检查逻辑
+
+    private func run() {
         running = true
         defer { running = false }
 
@@ -108,13 +106,12 @@ struct ContractCheckView: View {
         var maxPriceDate = ""
 
         // 行情按标的缓存（price 非空、按日期升序）
-        var priceCache: [String: [(date: String, price: Double)]] = [:]
-        func prices(_ code: String) -> [(date: String, price: Double)] {
+        var priceCache: [String: [PricePoint]] = [:]
+        func prices(_ code: String) -> [PricePoint] {
             if let cached = priceCache[code] { return cached }
             let rows = (try? services.userDatabase.prices?.history(code: code)) ?? []
             let list = rows
                 .filter { $0.price > 0 }
-                .map { (date: $0.date, price: $0.price) }
                 .sorted { $0.date < $1.date }
             priceCache[code] = list
             return list
@@ -140,78 +137,12 @@ struct ContractCheckView: View {
             if prices(position.underlyingCode).isEmpty { missing.insert(position.underlyingCode); continue }
             let validLedger = Calc.ledger(position) != nil
             if !validLedger { missing.insert(position.contractNo + " 派息待核") }
-            let isActive = position.status == .active || position.status == .knockedIn
             let initial = position.initialPrice
+            let history = prices(position.underlyingCode)
+            result += Issue.omissions(for: position, prices: history, today: today, missing: &missing)
+            maxPriceDate = max(maxPriceDate, history.last?.date ?? "")
 
-            // 1) 漏记敲出：存续中，观察日 ≤ 今天，收盘 ≥ 障碍价
-            if isActive, initial > 0 {
-                let dates = Calc.stringArray(position.knockOutDates)
-                let barriers = Calc.numberArray(position.knockOutBarriers)
-                for (index, dateText) in dates.enumerated() where dateText <= today {
-                    let barrierPct = index < barriers.count
-                        ? barriers[index]
-                        : (barriers.last ?? 0)
-                    let barrierPrice = initial * barrierPct / 100
-                    if let close = closePrice(position.underlyingCode, dateText), close >= barrierPrice {
-                        result.append(Issue(
-                            id: "\(position.structureType.rawValue)-\(position.id)-mko-\(index)",
-                            kind: .missedKnockOut,
-                            position: position,
-                            observationDate: dateText,
-                            barrierPrice: barrierPrice,
-                            barrierLabel: "敲出 \(String(format: "%.2f", barrierPrice))（\(String(format: "%.2f", barrierPct))%）",
-                            closePrice: close
-                        ))
-                    }
-                    maxPriceDate = max(maxPriceDate, latestDate(prices(position.underlyingCode), cap: dateText) ?? "")
-                }
-            }
-
-            // 2) 漏记派息：凤凰、存续中，观察日 ≤ 今天且未登记派息，收盘 ≥ 派息障碍
-            if validLedger, isActive, position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
-                let recorded = Calc.recordedCouponDates(position)
-                let dates = Calc.stringArray(position.couponDates)
-                for (index, dateText) in dates.enumerated() where dateText <= today && !recorded.contains(dateText) {
-                    let barrierPrice = initial * position.couponBarrier
-                    if let close = closePrice(position.underlyingCode, dateText), close >= barrierPrice {
-                        result.append(Issue(
-                            id: "\(position.structureType.rawValue)-\(position.id)-mcp-\(index)",
-                            kind: .missedCoupon,
-                            position: position,
-                            observationDate: dateText,
-                            barrierPrice: barrierPrice,
-                            barrierLabel: "派息 \(String(format: "%.2f", barrierPrice))（\(String(format: "%.2f", position.couponBarrier * 100))%）",
-                            closePrice: close
-                        ))
-                    }
-                }
-            }
-
-            // 3) 漏记敲入：存续中且未标记敲入，观察日收盘 ≤ 敲入障碍价
-            //    每日观察：起息日以来已入库的每个行情日都是观察日；到期观察：仅合约到期日（最后敲出观察日）
-            if position.status == .active, !position.isKi, initial > 0, position.knockInBarrier > 0 {
-                let kiPrice = initial * position.knockInBarrier
-                let dates = knockInObservationDates(position)
-                let hits = dates.compactMap { dateText -> (date: String, close: Double)? in
-                    guard let close = closePrice(position.underlyingCode, dateText),
-                          close <= kiPrice else { return nil }
-                    return (dateText, close)
-                }
-                if let hit = hits.first {
-                    result.append(Issue(
-                        id: "\(position.structureType.rawValue)-\(position.id)-mki",
-                        kind: .missedKnockIn,
-                        position: position,
-                        observationDate: hit.date,
-                        barrierPrice: kiPrice,
-                        barrierLabel: "敲入 \(String(format: "%.2f", kiPrice))（\(String(format: "%.2f", position.knockInBarrier * 100))%）",
-                        closePrice: hit.close
-                    ))
-                    maxPriceDate = max(maxPriceDate, latestDate(prices(position.underlyingCode), cap: hit.date) ?? "")
-                }
-            }
-
-            // 4) 误记敲入 / 敲入日期核对（已标记敲入）：
+            // 误记敲入 / 敲入日期核对（已标记敲入）：
             //    观察期内没有任何一日收盘 ≤ 障碍价 → 误记敲入；
             //    有跌破时核对敲入日期标记与实际跌破日是否一致。
             //    到期观察的观察日序列只有合约到期日一天，日期核对同样只认到期日。
@@ -258,7 +189,7 @@ struct ContractCheckView: View {
                 }
             }
 
-            // 5) 误记敲出：已标记敲出，但没有任何观察日达标
+            // 误记敲出：已标记敲出，但没有任何观察日达标
             if position.status == .knockedOut, initial > 0 {
                 let dates = Calc.stringArray(position.knockOutDates)
                 let barriers = Calc.numberArray(position.knockOutBarriers)
@@ -287,7 +218,7 @@ struct ContractCheckView: View {
                 }
             }
 
-            // 6) 误记派息：凤凰（不限状态），已登记派息的观察日收盘未达标
+            // 误记派息：凤凰（不限状态），已登记派息的观察日收盘未达标
             if validLedger, position.structureType == .phoenix, initial > 0, position.couponBarrier > 0 {
                 let dates = Calc.recordedCouponDates(position).sorted()
                 for (index, dateText) in dates.enumerated() where dateText <= today {
@@ -312,10 +243,6 @@ struct ContractCheckView: View {
         gaps = missing.sorted()
         issues = result
         hasRun = true
-    }
-
-    private func latestDate(_ list: [(date: String, price: Double)], cap: String) -> String? {
-        list.last(where: { $0.date <= cap })?.date
     }
 
     private func todayString() -> String {
@@ -373,9 +300,10 @@ struct ContractCheckView: View {
                             }
                             .buttonStyle(.plain)
                             Button {
-                                notesTarget = issue
+                                actionTarget = issue
                             } label: {
-                                Label("添加备注", systemImage: "note.text.badge.plus")
+                                Label(issue.kind.markAction == nil ? "添加备注" : "核验并标记",
+                                      systemImage: issue.kind.markAction == nil ? "note.text.badge.plus" : "checkmark.circle")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 14)
@@ -412,7 +340,7 @@ struct ContractCheckView: View {
         lines.append("\(issue.barrierLabel)")
         lines.append("当日收盘：\(String(format: "%.2f", issue.closePrice))")
         lines.append("名义本金：\(Format.moneyFull(position.notional))")
-        if issue.kind == .missedKnockIn || issue.kind == .falseKnockIn || issue.kind == .kiDateMismatch {
+        if issue.kind == .falseKnockIn || issue.kind == .kiDateMismatch {
             let loss = position.notional * position.maxLossPct
             lines.append("最大亏损 = \(Format.moneyFull(loss))（名义本金 × 最大亏损 \(Format.percent(position.maxLossPct))）")
             if issue.kind == .kiDateMismatch {
@@ -420,7 +348,7 @@ struct ContractCheckView: View {
                 lines.append("敲入标记日：\(marked.isEmpty ? "（空）" : marked)")
                 lines.append("实际跌破日：\(issue.observationDate)（按行情与观察方式判定）")
             }
-        } else if issue.kind == .missedCoupon || issue.kind == .falseCoupon {
+        } else if issue.kind == .falseCoupon {
             let amount = position.notional * position.couponRate * (1 - position.incomeDividendPct)
             lines.append("派息金额 = \(Format.moneyFull(amount))")
         } else {
@@ -443,8 +371,8 @@ struct ContractCheckView: View {
         updated.notes = newText
         do {
             _ = try services.savePosition(updated)
-            // 回写列表快照，否则再次点同一条的「加备注」仍预填旧内容
-            if let index = issues.firstIndex(where: { $0.id == issue.id }) {
+            // 同一合约的其他遗漏也要使用最新快照。
+            for index in issues.indices where issues[index].position.unionKey == updated.unionKey {
                 issues[index].position = updated
             }
         } catch {
@@ -490,6 +418,102 @@ private struct NotesSheet: View {
             guard !loaded else { return }
             loaded = true
             text = initialText
+        }
+    }
+}
+
+private struct VerificationSheet: View {
+    let issue: ContractIssue
+    let action: String
+    let pending: [ContractIssue]
+    let onSave: (Double?, String?) throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var amount = ""
+    @State private var loss = false
+    @State private var paid = Date()
+    @State private var errorMessage: String?
+
+    private var isCoupon: Bool { issue.kind == .missedCoupon }
+    private var isKnockOut: Bool { issue.kind == .missedKnockOut }
+    private var validAmount: Bool {
+        if amount.isEmpty { return !isCoupon }
+        guard let value = Double(amount), value.isFinite else { return false }
+        return value >= 0
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(issue.kind.rawValue) {
+                    let p = issue.position
+                    LabeledContent("合约", value: p.contractNo.isEmpty ? p.productName : p.contractNo)
+                    LabeledContent("标的", value: "\(p.structureType.label) · \(p.underlyingCode)")
+                    LabeledContent("观察日", value: issue.observationDate)
+                    LabeledContent("收盘价与障碍价") {
+                        let relation = issue.kind == .missedKnockIn ? "≤" : "≥"
+                        Text(String(format: "%.2f %@ %.2f", issue.closePrice, relation, issue.barrierPrice))
+                            .monospacedDigit()
+                    }
+                    if !isCoupon {
+                        LabeledContent("合约状态", value: "\(p.status.label) → \(isKnockOut ? "已敲出" : "已敲入")")
+                    }
+                }
+                if !pending.isEmpty {
+                    Section("建议先核对以下遗漏，敲出了结后将停止检查该合约的遗漏") {
+                        ForEach(pending) { item in
+                            LabeledContent(item.kind.rawValue, value: item.observationDate)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+                if isCoupon {
+                    Section("派息登记") {
+                        if let expected = Calc.estimateExpectedProfit(issue.position) {
+                            LabeledContent("预计派息", value: Format.moneyFull(expected) + " 元")
+                        }
+                        if let first = AppDate.parse(issue.observationDate), first <= Date() {
+                            DatePicker("实际到账日", selection: $paid, in: first...Date(), displayedComponents: .date)
+                        }
+                        amountField("实际到账金额（元）")
+                    }
+                } else if isKnockOut {
+                    Section {
+                        amountField("实际净收益（元）")
+                        Toggle("亏损", isOn: $loss).disabled(amount.isEmpty)
+                    } footer: {
+                        Text("净收益留空时，合约将标记为已敲出，收益待结算。")
+                    }
+                }
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("核验并标记")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确认" + action) {
+                        do {
+                            let value = Double(amount).map { loss ? -$0 : $0 }
+                            try onSave(value, isCoupon ? AppDate.format(paid) : nil)
+                            dismiss()
+                        } catch {
+                            errorMessage = (error as? LocalizedError)?.errorDescription ?? "登记失败，请重试"
+                        }
+                    }
+                    .disabled(!validAmount)
+                }
+            }
+        }
+    }
+
+    private func amountField(_ label: String) -> some View {
+        LabeledContent(label) {
+            TextField(isCoupon ? "必填" : "选填", text: $amount)
+                .multilineTextAlignment(.trailing).keyboardType(.decimalPad)
+                .accessibilityLabel(label)
         }
     }
 }

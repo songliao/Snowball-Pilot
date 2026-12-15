@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Verification } from '../src/utils/contractCheck'
 import type { KLinePoint } from './services/market-data'
 import type { UpdaterEvent, UpdaterErrorCode } from './services/updater-types'
 import type { HotUpdateEvent, HotUpdateErrorCode } from './services/hot-update-types'
@@ -23,6 +24,8 @@ const api = {
 
   // 持仓操作
   positions: {
+    verifyOmission: (request: Verification): Promise<string | null> =>
+      ipcRenderer.invoke('positions:verify-omission', request),
     getAll: (): Promise<PositionData[]> => ipcRenderer.invoke('positions:get-all'),
     getById: (id: number, structureType?: string): Promise<PositionData | null> =>
       ipcRenderer.invoke('positions:get-by-id', id, structureType),

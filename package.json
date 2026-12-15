@@ -1,6 +1,6 @@
 {
   "name": "snowball-pilot",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "description": "Snowball Pilot - OTC derivatives position management desktop app",
   "main": "./out/main/index.js",
   "author": "Snowball Pilot",

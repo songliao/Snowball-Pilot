@@ -711,15 +711,9 @@ private struct DividendSheet: View {
         }
         records.removeAll { $0.observation == period }
         records.append(.init(observation: period, payment: payment, amount: amount))
-        records.sort { $0.observation < $1.observation }
         do {
-            func encode(_ fields: [String]) throws -> String {
-                String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
-            }
             var updated = position
-            updated.couponObservations = try encode(records.map(\.observation))
-            updated.couponPaymentDates = try encode(records.map(\.payment))
-            updated.couponReceived = try encode(records.map(\.amount))
+            try updated.setCouponLedger(records)
             _ = try services.savePosition(updated)
             _ = services.createEvent(position, type: "dividend", date: payment, description: "\(period) 期派息登记 \(amount)")
             dismiss()

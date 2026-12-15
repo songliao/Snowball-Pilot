@@ -2,6 +2,7 @@
   "compilerOptions": {
     "composite": true,
     "module": "ESNext",
+    "target": "ES2022",
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
@@ -10,5 +11,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["electron/**/*.ts", "electron.vite.config.ts", "src/types/position.ts"]
+  "include": ["electron/**/*.ts", "electron.vite.config.ts", "src/types/position.ts", "src/utils/contractCheck.ts", "src/utils/portfolio.ts"]
 }

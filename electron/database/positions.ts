@@ -1,3 +1,4 @@
+import { verifyOmission } from './contractCheck'
 import { ipcMain, dialog } from 'electron'
 import { readFileSync, writeFileSync } from 'fs'
 import { queryAll, queryOne, execute, getLastInsertId } from './index'
@@ -124,6 +125,8 @@ function parseCsv(text: string): string[][] {
 }
 
 export function registerPositionHandlers(): void {
+  ipcMain.handle('positions:verify-omission', (_event, request) => verifyOmission(request))
+
   // 列表：两张表 UNION，并带上 structure_type 字面量
   ipcMain.handle('positions:get-all', () => {
     return queryAll(ALL_POSITIONS_SQL)

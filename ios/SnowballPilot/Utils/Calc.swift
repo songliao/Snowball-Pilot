@@ -286,3 +286,16 @@ enum Calc {
         knockOutProfit(position)?.coupon
     }
 }
+
+extension Position {
+    /// 合约检查和详情登记使用相同的观察期顺序，保持三个数组逐项对应。
+    mutating func setCouponLedger(_ rows: [Calc.Receipt]) throws {
+        let records = rows.sorted { $0.observation < $1.observation }
+        func encode(_ fields: [String]) throws -> String {
+            String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+        }
+        couponObservations = try encode(records.map(\.observation))
+        couponPaymentDates = try encode(records.map(\.payment))
+        couponReceived = try encode(records.map(\.amount))
+    }
+}

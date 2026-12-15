@@ -22,6 +22,7 @@ const {outputFiles} = buildSync({
     'export * from "./electron/database/index"',
     'export * from "./electron/database/positions"',
     'export * from "./src/utils/portfolio"',
+    'export * from "./src/utils/contractCheck"',
     'export * from "./src/utils/alerts"'
   ].join('\n'),resolveDir:process.cwd()},
   write:false,platform:'node',bundle:true,external:['electron','sql.js']
@@ -69,6 +70,77 @@ async function run() {
   await api.openUserDatabase('second')
   assert.equal(call('get-by-id',1,'phoenix').coupon_observations,'[]')
   assert.equal(call('get-by-id',1,'phoenix').coupon_received,encoded.coupon_received)
+  await api.openUserDatabase('verification')
+  testVerification()
+  api.closeDatabase()
+  await api.openUserDatabase('verification')
+  assert.equal(call('get-by-id',1,'snowball').termination_payoff,-20.5)
+  assert.equal(api.ledger(call('get-by-id',1,'phoenix'))[0].payment,'2025-01-07')
+  assert.equal(api.queryAll('SELECT * FROM events').length,4)
   console.log('Portfolio regression checks passed')
 }
 run().finally(()=>{api.closeDatabase();fs.rmSync(dir,{recursive:true,force:true})})
+
+function testVerification() {
+  const base = {
+    contract_no: 'CHK', underlying_code: 'X', initial_price: 100, trade_start_date: '2025-01-02',
+    knock_in_barrier: 0.8, knock_out_dates: '["2025-03-03"]', knock_out_barriers: '[105]', notes: '原备注'
+  }
+  const snow = call('create', { ...base, structure_type: 'snowball' })
+  const phoenix = call('create', { ...base, structure_type: 'phoenix', coupon_barrier: 0.9,
+    coupon_dates: '["2025-01-06","2025-02-03","2025-03-03"]', coupon_received: '["","125",""]' })
+  assert.equal(snow, phoenix)
+  const get = type => call('get-by-id', snow, type)
+  const setPrice = (date, price) => api.execute(
+    "INSERT OR REPLACE INTO price_history (underlying_code, date, price) VALUES ('X', ?, ?)", [date, price])
+  const scan = type => api.findOmissions(call('get-all').find(p => p.structure_type === type),
+    api.queryAll('SELECT date, price FROM price_history ORDER BY date'), '2025-03-04')
+  const verify = (issue, amount = null, payment) => call('verify-omission', { issue, amount, payment })
+  const events = () => api.queryAll('SELECT structure_type, event_type, event_date FROM events ORDER BY id')
+  setPrice('2025-01-03', 80)
+  setPrice('2025-01-06', 90)
+  setPrice('2025-03-03', 105)
+  const ki = scan('snowball').find(r => r.type === 'ki')
+  setPrice('2025-01-02', 78)
+  assert.match(verify(ki), /重新检查/)
+  setPrice('2025-01-02', 82)
+  assert.equal(verify(ki), null)
+  assert.match(verify(ki), /重新检查/)
+  assert.equal(get('snowball').knock_in_date, '2025-01-03')
+  assert.equal(get('snowball').is_ki, 1)
+  assert.equal(get('phoenix').status, 'active')
+  const [ko] = scan('snowball')
+  assert.equal(ko.type, 'ko')
+  setPrice('2025-03-03', 106)
+  assert.match(verify(ko), /重新检查/)
+  setPrice('2025-03-03', 105)
+  assert.equal(verify(ko, -20.5), null)
+  assert.equal(get('snowball').knock_in_date, ki.date)
+  assert.equal(get('snowball').termination_date, ko.date)
+  assert.equal(get('snowball').termination_payoff, -20.5)
+  assert.deepEqual(scan('snowball'), [])
+
+  const cp = scan('phoenix').find(r => r.type === 'coupon')
+  for (const [amount, day] of [[null, cp.date], [-1, cp.date], [50, '2025-01-03'], [50, '2099-01-01']]) {
+    assert.match(verify(cp, amount, day), /到账/)
+  }
+  api.execute("CREATE TRIGGER reject_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test'); END")
+  assert.throws(() => verify(cp, 120, '2025-01-07'), /test/)
+  assert.equal(api.ledger(get('phoenix')).length, 1)
+  api.execute('DROP TRIGGER reject_event')
+  assert.equal(verify(cp, 120, '2025-01-07'), null)
+  assert.match(verify(cp, 120, '2025-01-07'), /重新检查/)
+  assert.deepEqual(api.ledger(get('phoenix')), [
+    { observation: cp.date, payment: '2025-01-07', amount: '120.00' },
+    { observation: '2025-02-03', payment: '', amount: '125' }
+  ])
+  assert.deepEqual(scan('phoenix').filter(r => r.type === 'coupon').map(r => r.date), ['2025-03-03'])
+  assert.equal(verify(scan('phoenix').find(r => r.type === 'ko')), null)
+  assert.equal(get('phoenix').termination_payoff, null)
+  assert.equal(get('phoenix').notes, '原备注')
+  assert.equal(get('snowball').notes, '原备注')
+  assert.deepEqual(events().map(Object.values), [
+    ['snowball', 'knock_in', ki.date], ['snowball', 'knock_out', ko.date],
+    ['phoenix', 'dividend', '2025-01-07'], ['phoenix', 'knock_out', ko.date]
+  ])
+}
