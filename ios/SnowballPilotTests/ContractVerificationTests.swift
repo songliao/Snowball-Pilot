@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SnowballPilot
 
-@Suite("合约检查 · 核验并标记")
+@Suite("结算 · 核验并标记")
 struct ContractVerificationTests {
     private func makeDB() throws -> SQLiteDatabase {
         let db = try SQLiteDatabase(path: nil)
@@ -61,6 +61,7 @@ struct ContractVerificationTests {
         let events = try EventRepository(database: db).all()
         #expect(events.map(\.eventType) == ["knock_in", "knock_out"])
         #expect(events.map(\.eventDate) == [ki.observationDate, ko.observationDate])
+        #expect(events.map(\.description) == ["结算 · 敲入登记", "结算 · 敲出了结 · -20.50 元"])
     }
 
     @Test("派息按观察期追加，到账日独立，保留旧记录")
@@ -88,6 +89,7 @@ struct ContractVerificationTests {
         let events = try EventRepository(database: db).all()
         #expect(events.map(\.eventDate) == ["2025-01-07"])
         #expect(events.first?.eventType == "dividend")
+        #expect(events.first?.description == "结算 · 2025-01-06 期派息 120.00 元")
         let next = try scan(db, .phoenix)
         #expect(next.filter { $0.kind == .missedCoupon }.map(\.observationDate) == ["2025-03-03"])
         let ko = try #require(next.first { $0.kind == .missedKnockOut })

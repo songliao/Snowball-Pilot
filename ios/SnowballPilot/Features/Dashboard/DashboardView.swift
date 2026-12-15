@@ -3,6 +3,7 @@ import SwiftUI
 /// 投资总览：统计四卡 + 自选指数行情 + 预警看板（与桌面端 Dashboard 口径一致）。
 struct DashboardView: View {
     @Environment(AppServices.self) private var services
+    let openSettlement: () -> Void
 
     @AppStorage("dashboard-auto-refresh") private var autoRefresh = false
     @AppStorage("dashboard-interval") private var intervalSec = 30
@@ -143,7 +144,7 @@ struct DashboardView: View {
             HStack {
                 Text("今日观察 · \(due.count) 笔").font(.headline)
                 Spacer()
-                NavigationLink("合约检查") { ContractCheckView() }.font(.callout)
+                Button("结算", action: openSettlement).font(.callout)
             }
             ForEach(due, id: \.unionKey) { p in
                 NavigationLink(value: p) {

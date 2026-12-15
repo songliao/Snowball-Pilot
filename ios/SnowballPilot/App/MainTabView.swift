@@ -1,11 +1,16 @@
 import SwiftUI
 
-/// 底部标签（iPad 上可切换为侧边栏）：总览 / 持仓 / 日历 / 分析 / 更多。
-/// 桌面端的 7 个页面映射到「更多」页，避免 iOS 底栏过载。
+/// iPhone 标签栏与 iPad 侧边栏共用同一组入口。
 struct MainTabView: View {
     @Environment(AppServices.self) private var services
 
-    @State private var selection = 0
+    // 保留已有深链编号，显示顺序由 TabView 决定。
+    private enum MainTab: Int {
+        case dashboard = 0, positions = 1, calendar = 2, more = 3, settlement = 4
+    }
+
+    @State private var selection = MainTab.dashboard
+    @State private var settlementDetail: Position?
 
     init() {
         // 调试走查：`-tab <0..4>` 指定初始标签页（仅 DEBUG）
@@ -13,7 +18,7 @@ struct MainTabView: View {
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-tab"),
            index + 1 < arguments.count,
-           let tab = Int(arguments[index + 1]), (0..<5).contains(tab) {
+           let value = Int(arguments[index + 1]), let tab = MainTab(rawValue: value) {
             _selection = State(initialValue: tab)
         }
         #endif
@@ -24,8 +29,9 @@ struct MainTabView: View {
             .onOpenURL { url in
                 // 调试深链：snowballpilot://tab/0..4 切换标签（模拟器自动走查用）
                 if url.scheme == "snowballpilot", url.host == "tab",
-                   let index = Int(url.lastPathComponent), (0..<5).contains(index) {
-                    selection = index
+                   let value = Int(url.lastPathComponent), let tab = MainTab(rawValue: value) {
+                    if tab == .settlement { settlementDetail = nil }
+                    selection = tab
                 }
             }
             .task {
@@ -52,21 +58,24 @@ struct MainTabView: View {
 
     private var tabs: some View {
         TabView(selection: $selection) {
-            DashboardView()
-                .tabItem { Label("总览", systemImage: "chart.pie.fill") }
-                .tag(0)
+            DashboardView {
+                settlementDetail = nil
+                selection = .settlement
+            }
+            .tabItem { Label("总览", systemImage: "chart.pie.fill") }
+            .tag(MainTab.dashboard)
             PositionsView()
                 .tabItem { Label("持仓", systemImage: "list.bullet.rectangle.portrait") }
-                .tag(1)
+                .tag(MainTab.positions)
             EventCalendarView()
                 .tabItem { Label("日历", systemImage: "calendar") }
-                .tag(2)
-            NavigationStack { PositionAnalysisView() }
-                .tabItem { Label("分析", systemImage: "chart.bar.fill") }
-                .tag(4)
+                .tag(MainTab.calendar)
+            NavigationStack { ContractCheckView(detailTarget: $settlementDetail) }
+                .tabItem { Label("结算", systemImage: "checkmark.seal.fill") }
+                .tag(MainTab.settlement)
             MoreView()
                 .tabItem { Label("更多", systemImage: "ellipsis.circle") }
-                .tag(3)
+                .tag(MainTab.more)
         }
     }
 }

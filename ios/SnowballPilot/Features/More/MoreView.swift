@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「更多」页：分析/标的/检查/预警设置入口 + 设置（主题、关于）。
+/// 「更多」页提供业务工具、主题和关于信息。
 struct MoreView: View {
     @Environment(ThemeSettings.self) private var theme
 
@@ -17,9 +17,9 @@ struct MoreView: View {
                         Label("标的管理", systemImage: "gearshape")
                     }
                     NavigationLink {
-                        ContractCheckView()
+                        PositionAnalysisView()
                     } label: {
-                        Label("合约检查", systemImage: "checkmark.seal")
+                        Label("分析", systemImage: "chart.bar.fill")
                     }
                     NavigationLink {
                         AlertSettingsView()

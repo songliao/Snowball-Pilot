@@ -133,7 +133,7 @@ struct ContractIssue: Identifiable {
 
             try EventRepository(database: db).create(
                 positionId: current.id, eventType: event.type, eventDate: event.day,
-                description: "合约检查 · " + event.description, structureType: current.structureType)
+                description: "结算 · " + event.description, structureType: current.structureType)
         }
     }
 }

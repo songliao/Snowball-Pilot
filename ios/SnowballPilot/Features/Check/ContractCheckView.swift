@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 合约检查：用历史行情对账，核对敲出、敲入与派息（与桌面端 ContractCheck 规则一致）。
+/// 结算页使用历史行情核对敲出、敲入与派息，与桌面端合约检查规则一致。
 struct ContractCheckView: View {
     @Environment(AppServices.self) private var services
+    @Binding var detailTarget: Position?
 
     typealias Issue = ContractIssue
 
@@ -12,7 +13,6 @@ struct ContractCheckView: View {
     @State private var running = false
     @State private var hasRun = false
     @State private var actionTarget: Issue?
-    @State private var detailTarget: Position?
     @State private var saveError: String?
 
     var body: some View {
@@ -49,7 +49,7 @@ struct ContractCheckView: View {
                 }
             }
         }
-        .navigationTitle("合约检查")
+        .navigationTitle("结算")
         .navigationBarTitleDisplayMode(.inline)
         // 详情页走 item 版导航：行内若放 NavigationLink，它会吞掉整行的点击，
         // 导致同一行的操作按钮点不到、直接跳详情。
